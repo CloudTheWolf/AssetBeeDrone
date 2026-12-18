@@ -57,7 +57,7 @@ public sealed class TrayFileIpcServer(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())
         {
             return;
         }
@@ -406,12 +406,28 @@ public sealed class TrayFileIpcServer(
         File.Move(temp, path, overwrite: true);
     }
 
-    [SupportedOSPlatform("windows")]
     private static void EnsureDirectory()
     {
         string path = TrayIpcPaths.GetDirectoryPath();
         DirectoryInfo directory = Directory.CreateDirectory(path);
 
+        if (OperatingSystem.IsWindows())
+        {
+            EnsureWindowsDirectoryAcl(directory);
+            return;
+        }
+
+        // Interactive menu-bar helper drops *.request files; root daemon writes status.json.
+        File.SetUnixFileMode(
+            path,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+            UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+            UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void EnsureWindowsDirectoryAcl(DirectoryInfo directory)
+    {
         DirectorySecurity security = new();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;

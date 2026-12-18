@@ -143,6 +143,11 @@ if (!string.IsNullOrWhiteSpace(BuildConstants.UpdateFeedUrl))
 if (OperatingSystem.IsWindows())
 {
     builder.Services.AddWindowsService(options => options.ServiceName = "AssetBee Drone");
+}
+
+if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+{
+    // File IPC for the notification-area / menu-bar companion (Windows tray or macOS status item).
     builder.Services.AddHostedService(services =>
         new TrayFileIpcServer(
             services.GetRequiredService<IInventorySyncController>(),

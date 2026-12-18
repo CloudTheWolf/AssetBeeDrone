@@ -4,9 +4,14 @@ set -eu
 usage() {
   cat >&2 <<'EOF'
 Usage: build-pkg.sh --publish-dir DIR [--version VER] [--rid RID] [--output-dir DIR]
+                    [--endpoint URL] [--bearer-token TOKEN]
 
 Build an unsigned AssetBee Drone .pkg from a Native AOT publish directory.
-Must run on macOS with pkgbuild available.
+Must run on macOS with pkgbuild / swiftc available.
+
+Optional --endpoint / --bearer-token bake inventory settings into the package
+(same idea as baking ENDPOINT/BEARERTOKEN into the Windows MSI). When baked,
+GUI installs skip the connection prompts and the LaunchDaemon starts immediately.
 EOF
   exit 1
 }
@@ -19,6 +24,8 @@ publish_dir=""
 version=""
 rid="osx-arm64"
 output_dir="$repo_root/dist"
+endpoint="${DRONE_ENDPOINT:-}"
+bearer_token="${DRONE_BEARERTOKEN:-}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -36,6 +43,14 @@ while [ "$#" -gt 0 ]; do
       ;;
     --output-dir)
       output_dir="${2:?}"
+      shift 2
+      ;;
+    --endpoint)
+      endpoint="${2:?}"
+      shift 2
+      ;;
+    --bearer-token)
+      bearer_token="${2:?}"
       shift 2
       ;;
     -h|--help)
@@ -86,11 +101,60 @@ trap 'rm -rf "$stage" "$scripts"' EXIT
 install -d "$stage/Library/AssetBee/Drone"
 cp -R "$publish_dir"/. "$stage/Library/AssetBee/Drone/"
 chmod 0700 "$stage/Library/AssetBee/Drone/AssetBee.Drone"
-# Ship plist next to the binary so postinstall can copy it into LaunchDaemons.
-install -m 0644 "$macos_dir/com.assetbee.drone.plist" "$stage/Library/AssetBee/Drone/com.assetbee.drone.plist"
-# Do not ship a secrets-bearing appsettings from publish output.
-rm -f "$stage/Library/AssetBee/Drone/appsettings.json"
 
+# LaunchDaemon + LaunchAgent plists shipped next to the binary for postinstall.
+install -m 0644 "$macos_dir/com.assetbee.drone.plist" "$stage/Library/AssetBee/Drone/com.assetbee.drone.plist"
+install -m 0644 "$macos_dir/com.assetbee.drone.tray.plist" "$stage/Library/AssetBee/Drone/com.assetbee.drone.tray.plist"
+install -m 0755 "$macos_dir/uninstall.sh" "$stage/Library/AssetBee/Drone/uninstall.sh"
+
+# Menu-bar companion (Swift) — required for a working tray on macOS.
+chmod +x "$macos_dir/tray/build-tray-app.sh"
+sh "$macos_dir/tray/build-tray-app.sh" \
+  "$stage/Library/AssetBee/Drone/AssetBee.Drone.Tray.app" \
+  "$version"
+
+# Discoverable uninstall (mirrors Windows Add/Remove Programs).
+chmod +x "$script_dir/build-uninstall-app.sh"
+sh "$script_dir/build-uninstall-app.sh" \
+  "$stage/Library/AssetBee/Drone/Uninstall AssetBee Drone.app"
+
+# Optional baked inventory settings (lab Jenkins / silent-friendly packages).
+# Do not ship a secrets-bearing publish-output appsettings otherwise.
+rm -f "$stage/Library/AssetBee/Drone/appsettings.json"
+if [ -n "$endpoint" ] && [ -n "$bearer_token" ]; then
+  case "$endpoint" in
+    https://*) ;;
+    *)
+      echo "Baked endpoint must use HTTPS: $endpoint" >&2
+      exit 1
+      ;;
+  esac
+  # Minimal JSON escape for " \ and newlines in the token/URL.
+  json_escape() {
+    printf '%s' "$1" | awk 'BEGIN{ORS=""}{gsub(/\\/,"\\\\");gsub(/"/,"\\\"");gsub(/\r/,"\\r");gsub(/\n/,"\\n");gsub(/\t/,"\\t");print}'
+  }
+  ep_json="$(json_escape "$endpoint")"
+  bt_json="$(json_escape "$bearer_token")"
+  cat >"$stage/Library/AssetBee/Drone/appsettings.json" <<EOF
+{
+  "Drone": {
+    "Endpoint": "${ep_json}",
+    "CollectionIntervalMinutes": 3600,
+    "RequestTimeoutSeconds": 30,
+    "MaxRetryAttempts": 3,
+    "BearerToken": "${bt_json}",
+    "ApiKey": null,
+    "Type": null,
+    "Debug": false,
+    "DebugOutputPath": "/var/tmp/assetbee-drone-inventory-debug.json"
+  }
+}
+EOF
+  chmod 0600 "$stage/Library/AssetBee/Drone/appsettings.json"
+  echo "Baked inventory endpoint into package (GUI prompts will be skipped when settings already exist)."
+fi
+
+install -m 0755 "$script_dir/scripts/preinstall" "$scripts/preinstall"
 install -m 0755 "$script_dir/scripts/postinstall" "$scripts/postinstall"
 
 mkdir -p "$output_dir"

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.assetbee.drone.tray</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Library/AssetBee/Drone/AssetBee.Drone.Tray.app/Contents/MacOS/AssetBee.Drone.Tray</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- Restart on crash, but honor Quit (SuccessfulExit) like the Windows tray Exit item. -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+</dict>
+</plist>

@@ -1,14 +1,132 @@
 #!/bin/sh
-# postinstall - register LaunchDaemon after pkg payload is laid down.
+# postinstall - collect inventory connection if needed, then start LaunchDaemon + tray.
 set -e
 
 PLIST_SRC="/Library/AssetBee/Drone/com.assetbee.drone.plist"
 PLIST_DST="/Library/LaunchDaemons/com.assetbee.drone.plist"
+TRAY_PLIST_SRC="/Library/AssetBee/Drone/com.assetbee.drone.tray.plist"
+TRAY_PLIST_DST="/Library/LaunchAgents/com.assetbee.drone.tray.plist"
 INSTALL_DIR="/Library/AssetBee/Drone"
 SETTINGS="$INSTALL_DIR/appsettings.json"
+UNINSTALL_APP_SRC="$INSTALL_DIR/Uninstall AssetBee Drone.app"
+UNINSTALL_APP_DST="/Applications/Uninstall AssetBee Drone.app"
+
+json_escape() {
+  printf '%s' "$1" | awk '
+    BEGIN { ORS="" }
+    {
+      gsub(/\\/, "\\\\")
+      gsub(/"/, "\\\"")
+      gsub(/\r/, "\\r")
+      gsub(/\n/, "\\n")
+      gsub(/\t/, "\\t")
+      print
+    }'
+}
+
+write_settings() {
+  endpoint="$1"
+  bearer_token="$2"
+  api_key="$3"
+
+  case "$endpoint" in
+    https://*) ;;
+    *)
+      echo "Endpoint must start with https://" >&2
+      exit 1
+      ;;
+  esac
+
+  if [ -n "$bearer_token" ] && [ -n "$api_key" ]; then
+    echo "Provide exactly one of bearer token or API key." >&2
+    exit 1
+  fi
+  if [ -z "$bearer_token" ] && [ -z "$api_key" ]; then
+    echo "Provide exactly one of bearer token or API key." >&2
+    exit 1
+  fi
+
+  ep_json="$(json_escape "$endpoint")"
+  if [ -n "$bearer_token" ]; then
+    bt_json="$(json_escape "$bearer_token")"
+    auth_json="\"BearerToken\": \"${bt_json}\", \"ApiKey\": null"
+  else
+    ak_json="$(json_escape "$api_key")"
+    auth_json="\"BearerToken\": null, \"ApiKey\": \"${ak_json}\""
+  fi
+
+  install -d -m 0700 "$INSTALL_DIR"
+  tmp="$(mktemp)"
+  cat >"$tmp" <<EOF
+{
+  "Drone": {
+    "Endpoint": "${ep_json}",
+    "CollectionIntervalMinutes": 3600,
+    "RequestTimeoutSeconds": 30,
+    "MaxRetryAttempts": 3,
+    ${auth_json},
+    "Type": null,
+    "Debug": false,
+    "DebugOutputPath": "/var/tmp/assetbee-drone-inventory-debug.json"
+  }
+}
+EOF
+  install -m 0600 "$tmp" "$SETTINGS"
+  rm -f "$tmp"
+  chown root:wheel "$SETTINGS" 2>/dev/null || true
+}
+
+# Inventory connection — same fields as Windows MSI ConfigDlg.
+# Skip when settings already exist (upgrade, install-package.sh, or baked lab package).
+if [ ! -f "$SETTINGS" ]; then
+  if [ -n "${COMMAND_LINE_INSTALL:-}" ]; then
+    echo "Silent install requires $SETTINGS first (use install-package.sh --endpoint …)." >&2
+    exit 1
+  fi
+
+  prompt_result="$(
+/usr/bin/osascript <<'APPLESCRIPT'
+set dialogTitle to "AssetBee Drone Setup"
+try
+  set endpointResult to display dialog "Inventory connection" & return & return & ¬
+    "Endpoint (https://...)" default answer "https://" with title dialogTitle ¬
+    buttons {"Cancel", "OK"} default button "OK"
+  set endpointText to text returned of endpointResult
+
+  set bearerResult to display dialog "Bearer token (leave blank if using API key)" ¬
+    default answer "" with title dialogTitle with hidden answer ¬
+    buttons {"Cancel", "OK"} default button "OK"
+  set bearerText to text returned of bearerResult
+
+  set apiResult to display dialog "API key (leave blank if using bearer token)" ¬
+    default answer "" with title dialogTitle with hidden answer ¬
+    buttons {"Cancel", "OK"} default button "OK"
+  set apiText to text returned of apiResult
+
+  return endpointText & "«»" & bearerText & "«»" & apiText
+on error number -128
+  error "cancelled"
+end try
+APPLESCRIPT
+)" || {
+    echo "Install cancelled." >&2
+    exit 1
+  }
+
+  endpoint="$(printf '%s' "$prompt_result" | awk -F'«»' '{print $1}')"
+  bearer="$(printf '%s' "$prompt_result" | awk -F'«»' '{print $2}')"
+  apikey="$(printf '%s' "$prompt_result" | awk -F'«»' '{print $3}')"
+  write_settings "$endpoint" "$bearer" "$apikey"
+  echo "Wrote inventory connection to $SETTINGS"
+fi
 
 if [ -f "$PLIST_SRC" ]; then
   install -o root -g wheel -m 0644 "$PLIST_SRC" "$PLIST_DST"
+fi
+
+if [ -f "$TRAY_PLIST_SRC" ]; then
+  install -d -m 0755 /Library/LaunchAgents
+  install -o root -g wheel -m 0644 "$TRAY_PLIST_SRC" "$TRAY_PLIST_DST"
 fi
 
 if [ -d "$INSTALL_DIR" ]; then
@@ -16,10 +134,28 @@ if [ -d "$INSTALL_DIR" ]; then
   if [ -f "$INSTALL_DIR/AssetBee.Drone" ]; then
     chmod 0700 "$INSTALL_DIR/AssetBee.Drone"
   fi
+  if [ -f "$INSTALL_DIR/uninstall.sh" ]; then
+    chmod 0755 "$INSTALL_DIR/uninstall.sh"
+  fi
   if [ -f "$SETTINGS" ]; then
     chmod 0600 "$SETTINGS"
   fi
+  if [ -d "$INSTALL_DIR/AssetBee.Drone.Tray.app" ]; then
+    chmod -R a+rX "$INSTALL_DIR/AssetBee.Drone.Tray.app"
+    if [ -x "$INSTALL_DIR/AssetBee.Drone.Tray.app/Contents/MacOS/AssetBee.Drone.Tray" ]; then
+      chmod 0755 "$INSTALL_DIR/AssetBee.Drone.Tray.app/Contents/MacOS/AssetBee.Drone.Tray"
+    fi
+  fi
 fi
+
+if [ -d "$UNINSTALL_APP_SRC" ]; then
+  rm -rf "$UNINSTALL_APP_DST"
+  cp -R "$UNINSTALL_APP_SRC" "$UNINSTALL_APP_DST"
+  chown -R root:wheel "$UNINSTALL_APP_DST"
+  chmod -R a+rX "$UNINSTALL_APP_DST"
+fi
+
+install -d -m 0777 /var/lib/AssetBee/Drone 2>/dev/null || true
 
 launchctl bootout system/com.assetbee.drone 2>/dev/null || true
 
@@ -28,9 +164,20 @@ if [ -f "$SETTINGS" ] && [ -f "$PLIST_DST" ]; then
   launchctl enable system/com.assetbee.drone
   launchctl kickstart -k system/com.assetbee.drone
 else
-  echo "AssetBee Drone is installed but not started." >&2
-  echo "Write $SETTINGS then: launchctl bootstrap system $PLIST_DST" >&2
-  echo "Or use deploy/macos/packaging/install-package.sh --endpoint ... --bearer-token ..." >&2
+  echo "AssetBee Drone is installed but not started (missing settings or plist)." >&2
+  exit 1
+fi
+
+if [ -f "$TRAY_PLIST_DST" ] && [ -d "$INSTALL_DIR/AssetBee.Drone.Tray.app" ]; then
+  console_user="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
+  if [ -n "$console_user" ] && [ "$console_user" != "root" ] && [ "$console_user" != "loginwindow" ]; then
+    console_uid="$(id -u "$console_user" 2>/dev/null || true)"
+    if [ -n "$console_uid" ]; then
+      launchctl bootout "gui/${console_uid}/com.assetbee.drone.tray" 2>/dev/null || true
+      launchctl bootstrap "gui/${console_uid}" "$TRAY_PLIST_DST" 2>/dev/null || true
+      launchctl kickstart -k "gui/${console_uid}/com.assetbee.drone.tray" 2>/dev/null || true
+    fi
+  fi
 fi
 
 exit 0

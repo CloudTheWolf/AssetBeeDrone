@@ -309,6 +309,14 @@ sudo deploy/linux/uninstall.sh
 
 **Package (.pkg)**
 
+Double-click the `.pkg` for a GUI install. You get the same inventory connection
+prompts as the Windows MSI (HTTPS endpoint + bearer token **or** API key). The
+installer then starts the LaunchDaemon and a menu-bar companion (Sync Now / Check
+for Updates / About). Lab Jenkins builds can bake endpoint + token into the `.pkg`
+(same idea as baking MSI properties) so prompts are skipped.
+
+Scripted install (no GUI prompts):
+
 ```sh
 sudo deploy/macos/packaging/install-package.sh \
   dist/AssetBee.Drone-<version>-osx-arm64.pkg \
@@ -325,9 +333,13 @@ sudo deploy/macos/install.sh bin/Release/net10.0/osx-arm64/publish \
 ```
 
 You can still pass `--settings-file path.json` instead of endpoint/auth flags.
-Uninstall:
+
+Uninstall (GUI): open **Uninstall AssetBee Drone** in `/Applications` after a
+`.pkg` install. Command line:
 
 ```sh
+sudo /Library/AssetBee/Drone/uninstall.sh
+# or from a source checkout:
 sudo deploy/macos/uninstall.sh
 ```
 

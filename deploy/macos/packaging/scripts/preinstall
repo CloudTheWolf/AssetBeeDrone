@@ -1,0 +1,5 @@
+#!/bin/sh
+# preinstall — reserved for future use (payload layout happens after this).
+# Inventory connection prompts run in postinstall once package files are on disk
+# (so baked appsettings.json from lab builds is visible and skips the GUI).
+exit 0

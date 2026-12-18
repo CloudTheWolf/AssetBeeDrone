@@ -133,9 +133,32 @@ EOF
 fi
 
 chown -R root:wheel "$install_dir"
+install -m 0755 "$script_dir/uninstall.sh" "$install_dir/uninstall.sh"
 install -o root -g wheel -m 0644 "$script_dir/com.assetbee.drone.plist" "$plist"
+
+tray_plist="/Library/LaunchAgents/com.assetbee.drone.tray.plist"
+if [ -f "$script_dir/com.assetbee.drone.tray.plist" ]; then
+  install -d -m 0755 /Library/LaunchAgents
+  install -o root -g wheel -m 0644 "$script_dir/com.assetbee.drone.tray.plist" "$tray_plist"
+fi
+
+install -d -m 0777 /var/lib/AssetBee/Drone 2>/dev/null || true
+
 launchctl bootstrap system "$plist"
 launchctl enable system/com.assetbee.drone
 launchctl kickstart -k system/com.assetbee.drone
 
+if [ -f "$tray_plist" ] && [ -d "$install_dir/AssetBee.Drone.Tray.app" ]; then
+  console_user="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
+  if [ -n "$console_user" ] && [ "$console_user" != "root" ] && [ "$console_user" != "loginwindow" ]; then
+    console_uid="$(id -u "$console_user" 2>/dev/null || true)"
+    if [ -n "$console_uid" ]; then
+      launchctl bootout "gui/${console_uid}/com.assetbee.drone.tray" 2>/dev/null || true
+      launchctl bootstrap "gui/${console_uid}" "$tray_plist" 2>/dev/null || true
+      launchctl kickstart -k "gui/${console_uid}/com.assetbee.drone.tray" 2>/dev/null || true
+    fi
+  fi
+fi
+
 echo "AssetBee Drone installed at $install_dir and started."
+echo "Uninstall: sudo $install_dir/uninstall.sh  (or /Applications/Uninstall AssetBee Drone.app after .pkg install)"
