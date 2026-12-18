@@ -184,23 +184,19 @@ Package versions are computed automatically (override with `VERSION`):
 
 Pushing to `main` runs `.github/workflows/release-packages.yml`, which publishes
 Native AOT builds and uploads packages as workflow artifacts. Pushing a `v*` tag
-also creates a GitHub Release from those artifacts. Release assets are
-**Sigstore/Cosign keyless-signed** (OIDC via GitHub Actions); each package ships
-with a `.sigstore.json` bundle plus a signed `SHA256SUMS`. Tagged releases also
-include `latest.json` with download URLs under `https://mysite.com/drone`,
-and binaries bake `UpdateFeedUrl` to that host’s `latest.json`. Alternative CI
-pipelines can publish to a private feed and perform Authenticode / Developer ID
-signing (and optional notarization)—not Sigstore.
+also creates a GitHub Release from those artifacts. GitHub builds are
+**unsigned** (no Authenticode or Apple Developer ID certificate; the macOS build
+sets `MACOS_CODESIGN=false`), so Windows SmartScreen and macOS Gatekeeper will
+warn on install. Releases include a `SHA256SUMS` file for integrity checks.
+Tagged releases also include `latest.json` with download URLs under
+`https://mysite.com/drone`, and binaries bake `UpdateFeedUrl` to that host’s
+`latest.json`. Alternative CI pipelines can publish to a private feed and
+perform Authenticode / Developer ID signing (and optional notarization).
 
-Verify a downloaded GitHub Release asset (replace `OWNER/REPO` and the tag):
+Verify a downloaded GitHub Release asset against the published checksums:
 
 ```sh
-cosign verify-blob \
-  --bundle AssetBee.Drone-<version>-win-x64.msi.sigstore.json \
-  --certificate-identity-regexp \
-    'https://github.com/OWNER/REPO/\.github/workflows/release-packages\.yml@refs/tags/v.*' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  AssetBee.Drone-<version>-win-x64.msi
+sha256sum --check --ignore-missing SHA256SUMS
 ```
 
 Native AOT publish and native package builds must run on the matching OS family

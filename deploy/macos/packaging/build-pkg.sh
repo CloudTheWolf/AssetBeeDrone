@@ -123,6 +123,11 @@ sh "$script_dir/build-uninstall-app.sh" \
 # Nested .app bundles must be Developer ID–signed (hardened runtime) before pkgbuild
 # or Apple notarization returns status Invalid.
 codesign_nested_apps() {
+  if [ "${MACOS_CODESIGN:-true}" = "false" ]; then
+    echo "MACOS_CODESIGN=false: leaving nested apps unsigned (package cannot be notarized)."
+    return 0
+  fi
+
   identity="${CODESIGN_IDENTITY:-}"
   entitlements="${CODESIGN_ENTITLEMENTS:-}"
 

@@ -89,6 +89,8 @@ jobs:
           # Ensure lab Jenkins secrets are never inherited into GitHub package bakes.
           DRONE_ENDPOINT: ''
           DRONE_BEARERTOKEN: ''
+          # No Apple Developer ID certificate on GitHub runners; packages are unsigned.
+          MACOS_CODESIGN: 'false'
         run: |
           chmod +x deploy/packaging/*.sh \
             deploy/linux/*.sh \
@@ -116,8 +118,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      # Required for keyless Sigstore (Fulcio) signing via GitHub OIDC.
-      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -151,12 +151,7 @@ jobs:
             --output release/latest.json
           cat release/latest.json
 
-      - name: Install Cosign
-        uses: sigstore/cosign-installer@v4.0.0
-
-      - name: Sign release assets (Sigstore keyless)
-        env:
-          COSIGN_YES: 'true'
+      - name: Write checksums
         run: |
           set -euo pipefail
           cd release
@@ -164,36 +159,11 @@ jobs:
           shopt -s nullglob
           assets=( *.msi *.deb *.rpm *.pkg *.zip *.tar.gz latest.json )
           if [ "${#assets[@]}" -eq 0 ]; then
-            echo "No release assets to sign" >&2
+            echo "No release assets found" >&2
             exit 1
           fi
 
-          for artifact in "${assets[@]}"; do
-            echo "Signing $artifact"
-            cosign sign-blob \
-              --yes \
-              --bundle "${artifact}.sigstore.json" \
-              "$artifact"
-
-            cosign verify-blob \
-              --bundle "${artifact}.sigstore.json" \
-              --certificate-identity "${{ github.server_url }}/${{ github.repository }}/.github/workflows/release-packages.yml@${{ github.ref }}" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              "$artifact"
-          done
-
           sha256sum "${assets[@]}" | tee SHA256SUMS
-          cosign sign-blob \
-            --yes \
-            --bundle SHA256SUMS.sigstore.json \
-            SHA256SUMS
-
-          cosign verify-blob \
-            --bundle SHA256SUMS.sigstore.json \
-            --certificate-identity "${{ github.server_url }}/${{ github.repository }}/.github/workflows/release-packages.yml@${{ github.ref }}" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            SHA256SUMS
-
           ls -la
 
       - name: Publish GitHub Release
