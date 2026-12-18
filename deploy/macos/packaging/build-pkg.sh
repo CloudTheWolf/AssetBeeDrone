@@ -211,12 +211,73 @@ install -m 0755 "$script_dir/scripts/postinstall" "$scripts/postinstall"
 mkdir -p "$output_dir"
 output="$output_dir/AssetBee.Drone-${version}-${rid}.pkg"
 
+command -v productbuild >/dev/null 2>&1 || {
+  echo "productbuild is required (run on macOS)." >&2
+  exit 1
+}
+
+work="$(mktemp -d)"
+trap 'rm -rf "$stage" "$scripts" "$work"' EXIT
+
+# Installer would otherwise move the nested apps to wherever another copy with the same
+# bundle ID lives instead of /Library/AssetBee/Drone.
+components="$work/components.plist"
+pkgbuild --analyze --root "$stage" "$components"
+i=0
+while /usr/libexec/PlistBuddy -c "Print :$i" "$components" >/dev/null 2>&1; do
+  /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$components"
+  i=$((i + 1))
+done
+
+component_pkg="$work/AssetBee.Drone-component.pkg"
 pkgbuild \
   --root "$stage" \
+  --component-plist "$components" \
   --scripts "$scripts" \
   --identifier com.assetbee.drone \
   --version "$version" \
   --install-location / \
+  "$component_pkg"
+
+case "$rid" in
+  osx-arm64) host_arch="arm64" ;;
+  osx-x64) host_arch="x86_64" ;;
+esac
+
+# A product archive (not a bare component package) is what Installer.app shows as a
+# signed installer with the padlock, a proper title, and branding.
+resources="$work/resources"
+mkdir -p "$resources"
+background_xml=""
+if [ -f "$repo_root/logo.png" ]; then
+  cp "$repo_root/logo.png" "$resources/logo.png"
+  background_xml='<background file="logo.png" alignment="bottomleft" scaling="proportional"/>
+  <background-darkAqua file="logo.png" alignment="bottomleft" scaling="proportional"/>'
+fi
+
+distribution="$work/distribution.xml"
+cat >"$distribution" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>AssetBee Drone</title>
+  <organization>com.assetbee</organization>
+  ${background_xml}
+  <options customize="never" require-scripts="true" hostArchitectures="${host_arch}"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <choices-outline>
+    <line choice="com.assetbee.drone"/>
+  </choices-outline>
+  <choice id="com.assetbee.drone" title="AssetBee Drone" visible="false">
+    <pkg-ref id="com.assetbee.drone"/>
+  </choice>
+  <pkg-ref id="com.assetbee.drone" version="${version}" onConclusion="none">AssetBee.Drone-component.pkg</pkg-ref>
+</installer-gui-script>
+EOF
+
+productbuild \
+  --distribution "$distribution" \
+  --resources "$resources" \
+  --package-path "$work" \
   "$output"
 
 echo "Created $output"
