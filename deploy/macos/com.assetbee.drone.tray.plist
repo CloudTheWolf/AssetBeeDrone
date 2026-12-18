@@ -7,7 +7,7 @@
   <string>com.assetbee.drone.tray</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Library/AssetBee/Drone/AssetBee.Drone.Tray.app/Contents/MacOS/AssetBee.Drone.Tray</string>
+    <string>/Applications/AssetBee Drone.app/Contents/MacOS/AssetBee.Drone.Tray</string>
   </array>
   <key>RunAtLoad</key>
   <true/>

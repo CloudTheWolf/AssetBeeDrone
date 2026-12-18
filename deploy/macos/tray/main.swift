@@ -12,6 +12,10 @@ private let checkUpdateRequestPath = ipcDirectory + "/checkupdate.request"
 private let installRequestPath = ipcDirectory + "/install.request"
 private let fileVaultRequestPath = ipcDirectory + "/filevault.request"
 private let fileVaultRequestTimeout: TimeInterval = 150
+private let trayBundleIdentifier = "com.assetbee.drone.tray"
+private let daemonLabel = "com.assetbee.drone"
+private let daemonPlistPath = "/Library/LaunchDaemons/com.assetbee.drone.plist"
+private let daemonPlistSourcePath = "/Library/AssetBee/Drone/com.assetbee.drone.plist"
 
 private struct TrayStatus: Decodable {
     var lastSuccessUtc: String?
@@ -44,8 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var startedAt = Date()
     private var lastServiceVersion: String?
     private var pendingFileVault: PendingFileVaultRequest?
+    private var startingService = false
 
     private let lastSyncItem = NSMenuItem(title: "Last sync: …", action: nil, keyEquivalent: "")
+    private let startServiceItem = NSMenuItem(title: "Start Service…", action: #selector(startService), keyEquivalent: "")
     private let syncNowItem = NSMenuItem(title: "Sync Now", action: #selector(syncNow), keyEquivalent: "")
     private let checkUpdatesItem = NSMenuItem(title: "Check for Updates", action: #selector(checkUpdates), keyEquivalent: "")
     private let installUpdateItem = NSMenuItem(title: "Install Update", action: #selector(installUpdate), keyEquivalent: "")
@@ -57,9 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastSyncItem.isEnabled = false
         installUpdateItem.isHidden = true
         fileVaultItem.isHidden = true
+        startServiceItem.isHidden = true
 
         let menu = NSMenu()
         menu.addItem(lastSyncItem)
+        menu.addItem(startServiceItem)
         menu.addItem(NSMenuItem.separator())
         menu.addItem(syncNowItem)
         menu.addItem(checkUpdatesItem)
@@ -101,12 +109,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showAbout() {
         let status = readStatus()
-        let service = status?.serviceVersion ?? "…"
+        let alive = isServiceAlive(status)
+        let service = alive ? (status?.serviceVersion ?? "running") : "not running"
         let tray = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
         let alert = makeAlert()
         alert.messageText = "AssetBee Drone"
         alert.informativeText = "Service: \(service)\nMenu bar: \(tray)\n\nInventory agent for AssetBee."
-        alert.runModal()
+        alert.addButton(withTitle: "OK")
+        if !alive {
+            alert.addButton(withTitle: startingService ? "Starting Service…" : "Start Service")
+            alert.buttons[1].isEnabled = !startingService
+        }
+        if alert.runModal() == .alertSecondButtonReturn {
+            startService()
+        }
+    }
+
+    /// The LaunchDaemon runs as root, so starting it needs an administrator password.
+    @objc private func startService() {
+        guard !startingService else { return }
+        startingService = true
+        startServiceItem.isEnabled = false
+
+        let command =
+            "[ -f \(daemonPlistPath) ] || /usr/bin/install -o root -g wheel -m 0644 \(daemonPlistSourcePath) \(daemonPlistPath); " +
+            "/bin/launchctl bootstrap system \(daemonPlistPath) 2>/dev/null; " +
+            "/bin/launchctl enable system/\(daemonLabel) && /bin/launchctl kickstart -k system/\(daemonLabel)"
+        let script =
+            "do shell script \"\(command)\" with administrator privileges " +
+            "with prompt \"AssetBee Drone needs to start its background service.\""
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            process.arguments = ["-e", script]
+            let errorPipe = Pipe()
+            process.standardError = errorPipe
+            process.standardOutput = FileHandle.nullDevice
+
+            var failure: String?
+            do {
+                try process.run()
+                process.waitUntilExit()
+                let errorText = String(
+                    data: errorPipe.fileHandleForReading.readDataToEndOfFile(),
+                    encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                // -128 is the user pressing Cancel on the password prompt.
+                if process.terminationStatus != 0 && !errorText.contains("-128") {
+                    failure = errorText.isEmpty ? "launchctl exited with status \(process.terminationStatus)." : errorText
+                }
+            } catch {
+                failure = error.localizedDescription
+            }
+
+            DispatchQueue.main.async {
+                self.startingService = false
+                self.startServiceItem.isEnabled = true
+                self.refreshStatus()
+                if let failure {
+                    let alert = self.makeAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = "Could not start the AssetBee Drone service"
+                    alert.informativeText = failure
+                    alert.runModal()
+                }
+            }
+        }
     }
 
     @objc private func backUpFileVaultKey() {
@@ -230,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         checkPendingFileVault(status)
 
+        startServiceItem.isHidden = alive
         if !alive {
             lastSyncItem.title = "Last sync: service not running"
             syncNowItem.isEnabled = false
@@ -319,6 +388,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         image.isTemplate = false
         return image
     }
+}
+
+// Opening the app from /Applications while the LaunchAgent copy is running would
+// otherwise add a second menu-bar icon. Exit 0 so launchd's KeepAlive does not respawn.
+let otherInstances = NSRunningApplication
+    .runningApplications(withBundleIdentifier: trayBundleIdentifier)
+    .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+if !otherInstances.isEmpty {
+    exit(0)
 }
 
 let app = NSApplication.shared

@@ -101,7 +101,7 @@ install_dir="/Library/AssetBee/Drone"
 plist="/Library/LaunchDaemons/com.assetbee.drone.plist"
 
 launchctl bootout system/com.assetbee.drone 2>/dev/null || true
-install -d -m 0700 "$install_dir"
+install -d -m 0755 "$install_dir"
 cp -R "$publish_dir"/. "$install_dir"/
 chmod 0700 "$install_dir/AssetBee.Drone"
 
@@ -148,7 +148,7 @@ launchctl bootstrap system "$plist"
 launchctl enable system/com.assetbee.drone
 launchctl kickstart -k system/com.assetbee.drone
 
-if [ -f "$tray_plist" ] && [ -d "$install_dir/AssetBee.Drone.Tray.app" ]; then
+if [ -f "$tray_plist" ] && [ -d "/Applications/AssetBee Drone.app" ]; then
   console_user="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
   if [ -n "$console_user" ] && [ "$console_user" != "root" ] && [ "$console_user" != "loginwindow" ]; then
     console_uid="$(id -u "$console_user" 2>/dev/null || true)"

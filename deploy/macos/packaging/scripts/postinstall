@@ -10,6 +10,8 @@ INSTALL_DIR="/Library/AssetBee/Drone"
 SETTINGS="$INSTALL_DIR/appsettings.json"
 UNINSTALL_APP_SRC="$INSTALL_DIR/Uninstall AssetBee Drone.app"
 UNINSTALL_APP_DST="/Applications/Uninstall AssetBee Drone.app"
+TRAY_APP="/Applications/AssetBee Drone.app"
+LEGACY_TRAY_APP="$INSTALL_DIR/AssetBee.Drone.Tray.app"
 
 json_escape() {
   printf '%s' "$1" | awk '
@@ -55,7 +57,7 @@ write_settings() {
     auth_json="\"BearerToken\": null, \"ApiKey\": \"${ak_json}\""
   fi
 
-  install -d -m 0700 "$INSTALL_DIR"
+  install -d -m 0755 "$INSTALL_DIR"
   tmp="$(mktemp)"
   cat >"$tmp" <<EOF
 {
@@ -200,6 +202,10 @@ if [ -d "$INSTALL_DIR" ]; then
   /usr/bin/xattr -dr com.apple.quarantine "$INSTALL_DIR" 2>/dev/null || true
 
   chown -R root:wheel "$INSTALL_DIR"
+  # The menu-bar app (running as the user) reads the uninstall app and plists from
+  # here; the binary and appsettings.json stay root-only below.
+  chmod 0755 /Library/AssetBee "$INSTALL_DIR"
+  rm -rf "$LEGACY_TRAY_APP"
   if [ -f "$INSTALL_DIR/AssetBee.Drone" ]; then
     chmod 0700 "$INSTALL_DIR/AssetBee.Drone"
   fi
@@ -209,12 +215,13 @@ if [ -d "$INSTALL_DIR" ]; then
   if [ -f "$SETTINGS" ]; then
     chmod 0600 "$SETTINGS"
   fi
-  if [ -d "$INSTALL_DIR/AssetBee.Drone.Tray.app" ]; then
-    chmod -R a+rX "$INSTALL_DIR/AssetBee.Drone.Tray.app"
-    if [ -x "$INSTALL_DIR/AssetBee.Drone.Tray.app/Contents/MacOS/AssetBee.Drone.Tray" ]; then
-      chmod 0755 "$INSTALL_DIR/AssetBee.Drone.Tray.app/Contents/MacOS/AssetBee.Drone.Tray"
-    fi
-  fi
+fi
+
+if [ -d "$TRAY_APP" ]; then
+  /usr/bin/xattr -dr com.apple.quarantine "$TRAY_APP" 2>/dev/null || true
+  chown -R root:wheel "$TRAY_APP"
+  chmod -R a+rX "$TRAY_APP"
+  chmod 0755 "$TRAY_APP/Contents/MacOS/AssetBee.Drone.Tray" 2>/dev/null || true
 fi
 
 if [ -d "$UNINSTALL_APP_SRC" ]; then
@@ -241,14 +248,14 @@ else
   exit 1
 fi
 
-if [ -f "$TRAY_PLIST_DST" ] && [ -d "$INSTALL_DIR/AssetBee.Drone.Tray.app" ]; then
+if [ -f "$TRAY_PLIST_DST" ] && [ -d "$TRAY_APP" ]; then
   if [ -n "$console_uid" ]; then
     launchctl bootout "gui/${console_uid}/com.assetbee.drone.tray" 2>/dev/null || true
     launchctl bootstrap "gui/${console_uid}" "$TRAY_PLIST_DST" 2>/dev/null || true
     launchctl kickstart -k "gui/${console_uid}/com.assetbee.drone.tray" 2>/dev/null || true
   fi
 else
-  echo "Menu-bar app not started: missing $TRAY_PLIST_DST or $INSTALL_DIR/AssetBee.Drone.Tray.app" >&2
+  echo "Menu-bar app not started: missing $TRAY_PLIST_DST or $TRAY_APP" >&2
 fi
 
 exit 0

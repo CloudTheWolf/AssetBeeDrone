@@ -330,6 +330,11 @@ sudo deploy/macos/install.sh bin/Release/net10.0/osx-arm64/publish \
 
 You can still pass `--settings-file path.json` instead of endpoint/auth flags.
 
+The `.pkg` installs the menu-bar app as **AssetBee Drone** in `/Applications`. It starts at
+login; open it from Applications to bring it back after choosing Quit. When the service is
+stopped, **Start Service…** (in the menu and the About window) restarts it after an
+administrator password prompt.
+
 Uninstall (GUI): open **Uninstall AssetBee Drone** in `/Applications` after a
 `.pkg` install. Command line:
 

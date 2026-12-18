@@ -14,11 +14,14 @@ if [ -n "$console_user" ] && [ "$console_user" != "root" ] && [ "$console_user" 
     launchctl bootout "gui/${console_uid}/com.assetbee.drone.tray" 2>/dev/null || true
   fi
 fi
+# A copy opened from /Applications is not managed by the LaunchAgent.
+pkill -x AssetBee.Drone.Tray 2>/dev/null || true
 
 launchctl bootout system/com.assetbee.drone 2>/dev/null || true
 rm -f /Library/LaunchDaemons/com.assetbee.drone.plist
 rm -f /Library/LaunchAgents/com.assetbee.drone.tray.plist
 rm -rf "/Applications/Uninstall AssetBee Drone.app"
+rm -rf "/Applications/AssetBee Drone.app"
 rm -rf /Library/AssetBee/Drone
 rm -rf /var/lib/AssetBee/Drone
 pkgutil --forget com.assetbee.drone 2>/dev/null || true

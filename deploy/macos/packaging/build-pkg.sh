@@ -109,10 +109,14 @@ install -m 0644 "$macos_dir/com.assetbee.drone.plist" "$stage/Library/AssetBee/D
 install -m 0644 "$macos_dir/com.assetbee.drone.tray.plist" "$stage/Library/AssetBee/Drone/com.assetbee.drone.tray.plist"
 install -m 0755 "$macos_dir/uninstall.sh" "$stage/Library/AssetBee/Drone/uninstall.sh"
 
-# Menu-bar companion (Swift) — required for a working tray on macOS.
+# Menu-bar companion (Swift) — required for a working tray on macOS. Lives in
+# /Applications so users can relaunch it after Quit, and because it runs as the
+# logged-in user it must not sit under the root-only install directory.
+tray_app_rel="Applications/AssetBee Drone.app"
+install -d -m 0775 "$stage/Applications"
 chmod +x "$macos_dir/tray/build-tray-app.sh"
 sh "$macos_dir/tray/build-tray-app.sh" \
-  "$stage/Library/AssetBee/Drone/AssetBee.Drone.Tray.app" \
+  "$stage/$tray_app_rel" \
   "$version"
 
 # Discoverable uninstall (mirrors Windows Add/Remove Programs).
@@ -168,7 +172,7 @@ codesign_nested_apps() {
     codesign --verify --deep --verbose=2 "$app_path"
   }
 
-  sign_app "$stage/Library/AssetBee/Drone/AssetBee.Drone.Tray.app"
+  sign_app "$stage/$tray_app_rel"
   sign_app "$stage/Library/AssetBee/Drone/Uninstall AssetBee Drone.app"
 }
 
@@ -225,8 +229,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$stage" "$scripts" "$work"' EXIT
 
 # Installer would otherwise move the nested apps to wherever another copy with the same
-# bundle ID lives (e.g. /Applications) instead of /Library/AssetBee/Drone, and the
-# LaunchAgent would find no tray. Missing keys default to relocatable, so list every
+# bundle ID lives instead of the paths below, and the LaunchAgent would find no tray. Missing keys default to relocatable, so list every
 # bundle explicitly rather than editing `pkgbuild --analyze` output.
 components="$work/components.plist"
 component_entry() {
@@ -252,7 +255,7 @@ EOF
 <plist version="1.0">
 <array>
 EOF
-  component_entry "Library/AssetBee/Drone/AssetBee.Drone.Tray.app"
+  component_entry "$tray_app_rel"
   component_entry "Library/AssetBee/Drone/Uninstall AssetBee Drone.app"
   echo '</array>'
   echo '</plist>'
