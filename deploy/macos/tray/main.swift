@@ -91,6 +91,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "AssetBee Drone"
         alert.informativeText = "Service: \(service)\nMenu bar: \(tray)\n\nInventory agent for AssetBee."
         alert.alertStyle = .informational
+        if let url = Bundle.main.url(forResource: "logo", withExtension: "png"),
+           let icon = NSImage(contentsOf: url) {
+            alert.icon = icon
+        }
+        NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
 

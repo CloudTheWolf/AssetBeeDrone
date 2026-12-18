@@ -18,6 +18,7 @@ mkdir -p "$output_app/Contents/MacOS" "$output_app/Contents/Resources"
 logo_src="$repo_root/logo.png"
 if [ -f "$logo_src" ]; then
   cp "$logo_src" "$output_app/Contents/Resources/logo.png"
+  sh "$script_dir/../make-icns.sh" "$logo_src" "$output_app/Contents/Resources/AppIcon.icns"
 else
   echo "Warning: $logo_src not found; tray will fall back to text title." >&2
 fi
@@ -39,6 +40,8 @@ cat >"$output_app/Contents/Info.plist" <<EOF
   <string>${version}</string>
   <key>CFBundleVersion</key>
   <string>${version}</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>LSUIElement</key>
