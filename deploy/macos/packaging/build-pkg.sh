@@ -10,8 +10,8 @@ Build an unsigned AssetBee Drone .pkg from a Native AOT publish directory.
 Must run on macOS with pkgbuild / swiftc available.
 
 Optional --endpoint / --bearer-token bake inventory settings into the package
-(same idea as baking ENDPOINT/BEARERTOKEN into the Windows MSI). When baked,
-GUI installs skip the connection prompts and the LaunchDaemon starts immediately.
+for silent/lab use. GUI Installer.app installs still prompt in postinstall;
+silent installs use COMMAND_LINE_INSTALL + install-package.sh.
 EOF
   exit 1
 }
@@ -125,29 +125,42 @@ sh "$script_dir/build-uninstall-app.sh" \
 codesign_nested_apps() {
   identity="${CODESIGN_IDENTITY:-}"
   entitlements="${CODESIGN_ENTITLEMENTS:-}"
+
+  # Jenkins should export CODESIGN_IDENTITY; fall back to the unlocked keychain
+  # so a stale pipeline script still produces a notarizable package.
   if [ -z "$identity" ]; then
-    echo "CODESIGN_IDENTITY not set — nested .app bundles will be unsigned (notarization will fail)." >&2
-    return 0
+    identity="$(security find-identity -v -p codesigning 2>/dev/null \
+      | grep 'Developer ID Application:' \
+      | head -n 1 \
+      | sed -E 's/.*"([^"]+)".*/\1/' || true)"
   fi
+  if [ -z "$identity" ]; then
+    echo "No Developer ID Application identity available to sign nested .app bundles." >&2
+    echo "Unlock ElectronBuildFinal.keychain-db and/or export CODESIGN_IDENTITY." >&2
+    exit 1
+  fi
+
   command -v codesign >/dev/null 2>&1 || {
-    echo "codesign is required when CODESIGN_IDENTITY is set." >&2
+    echo "codesign is required to sign nested .app bundles." >&2
     exit 1
   }
+
+  echo "Signing nested apps with: ${identity}"
 
   sign_app() {
     app_path="$1"
     echo "codesign nested app: $app_path"
     if [ -n "$entitlements" ]; then
-      codesign --force --options runtime --timestamp \
+      codesign --force --deep --options runtime --timestamp \
         --entitlements "$entitlements" \
         --sign "$identity" \
         "$app_path"
     else
-      codesign --force --options runtime --timestamp \
+      codesign --force --deep --options runtime --timestamp \
         --sign "$identity" \
         "$app_path"
     fi
-    codesign --verify --verbose=2 "$app_path"
+    codesign --verify --deep --verbose=2 "$app_path"
   }
 
   sign_app "$stage/Library/AssetBee/Drone/AssetBee.Drone.Tray.app"
@@ -189,7 +202,7 @@ if [ -n "$endpoint" ] && [ -n "$bearer_token" ]; then
 }
 EOF
   chmod 0600 "$stage/Library/AssetBee/Drone/appsettings.json"
-  echo "Baked inventory endpoint into package (GUI prompts will be skipped when settings already exist)."
+  echo "Baked inventory endpoint into package (GUI Installer.app still prompts; silent installs use these settings)."
 fi
 
 install -m 0755 "$script_dir/scripts/preinstall" "$scripts/preinstall"

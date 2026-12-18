@@ -3,6 +3,7 @@
 set -eu
 
 script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+repo_root="$(CDPATH= cd -- "$script_dir/../../.." && pwd)"
 output_app="${1:?Usage: build-tray-app.sh OUTPUT.app [VERSION]}"
 version="${2:-1.0.0}"
 
@@ -13,6 +14,13 @@ command -v swiftc >/dev/null 2>&1 || {
 
 rm -rf "$output_app"
 mkdir -p "$output_app/Contents/MacOS" "$output_app/Contents/Resources"
+
+logo_src="$repo_root/logo.png"
+if [ -f "$logo_src" ]; then
+  cp "$logo_src" "$output_app/Contents/Resources/logo.png"
+else
+  echo "Warning: $logo_src not found; tray will fall back to text title." >&2
+fi
 
 cat >"$output_app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

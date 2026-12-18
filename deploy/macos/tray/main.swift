@@ -55,12 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            button.title = "AB"
             button.toolTip = "AssetBee Drone"
-            if let image = NSImage(systemSymbolName: "antenna.radiowaves.left.and.right", accessibilityDescription: "AssetBee Drone") {
-                image.isTemplate = true
+            if let image = loadTrayIcon() {
                 button.image = image
                 button.title = ""
+            } else {
+                button.title = "AB"
             }
         }
         statusItem.menu = menu
@@ -178,6 +178,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             atPath: ipcDirectory,
             withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: path, contents: Data(), attributes: nil)
+    }
+
+    private func loadTrayIcon() -> NSImage? {
+        guard let url = Bundle.main.url(forResource: "logo", withExtension: "png"),
+              let image = NSImage(contentsOf: url) else {
+            return nil
+        }
+        let size = NSSize(width: 18, height: 18)
+        image.size = size
+        // Keep brand colors in the menu bar (not a monochrome template).
+        image.isTemplate = false
+        return image
     }
 }
 

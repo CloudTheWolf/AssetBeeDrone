@@ -17,6 +17,13 @@ public static class TrayIpcPaths
 
     public static string GetDirectoryPath()
     {
+        // macOS: CommonApplicationData is /usr/share, but the menu-bar tray and
+        // postinstall use /var/lib/AssetBee/Drone — keep them aligned.
+        if (OperatingSystem.IsMacOS())
+        {
+            return "/var/lib/AssetBee/Drone";
+        }
+
         string root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         if (string.IsNullOrWhiteSpace(root))
         {

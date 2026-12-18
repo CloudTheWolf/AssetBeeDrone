@@ -1,5 +1,6 @@
 #!/bin/sh
 # preinstall — reserved for future use (payload layout happens after this).
-# Inventory connection prompts run in postinstall once package files are on disk
-# (so baked appsettings.json from lab builds is visible and skips the GUI).
+# Inventory connection prompts always run in postinstall for GUI Installer.app
+# installs (osascript as the console user). Silent installs use install-package.sh.
 exit 0
+
