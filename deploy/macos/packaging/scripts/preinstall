@@ -1,6 +1,7 @@
 #!/bin/sh
 # preinstall — reserved for future use (payload layout happens after this).
-# Inventory connection prompts always run in postinstall for GUI Installer.app
-# installs (osascript as the console user). Silent installs use install-package.sh.
+# postinstall skips connection prompts when Jenkins-baked appsettings.json is
+# complete (same Next-through behavior as Windows MSI with baked ENDPOINT/token).
 exit 0
+
 

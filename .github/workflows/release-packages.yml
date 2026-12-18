@@ -57,7 +57,7 @@ jobs:
           -c Release
           -p:PublishProfile=${{ matrix.rid }}
           -p:Version=${{ env.VERSION }}
-          -p:UpdateFeedUrl=https://assetbee.software/drone/latest.json
+          -p:UpdateFeedUrl=https://mysite.com/drone/latest.json
 
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
@@ -65,6 +65,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y dpkg-dev rpm elfutils
 
+      # Do not bake inventory endpoint/API key into public GitHub packages.
+      # Users enter connection details at install time (Windows ConfigDlg / macOS prompts).
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -75,6 +77,7 @@ jobs:
             -PublishDirectory '${{ matrix.publish_dir }}' `
             -Rid '${{ matrix.rid }}' `
             -Version $env:VERSION
+          # No -Endpoint / -BearerToken: MSI ConfigDlg stays empty for the user to fill.
           ./deploy/windows/build-msi.ps1 `
             -PublishDirectory '${{ matrix.publish_dir }}' `
             -Version $env:VERSION
@@ -83,6 +86,9 @@ jobs:
         if: runner.os != 'Windows'
         env:
           VERSION: ${{ env.VERSION }}
+          # Ensure lab Jenkins secrets are never inherited into GitHub package bakes.
+          DRONE_ENDPOINT: ''
+          DRONE_BEARERTOKEN: ''
         run: |
           chmod +x deploy/packaging/*.sh \
             deploy/linux/*.sh \
@@ -91,6 +97,7 @@ jobs:
             deploy/macos/*.sh \
             deploy/macos/packaging/*.sh \
             deploy/macos/packaging/scripts/postinstall
+          unset DRONE_ENDPOINT DRONE_BEARERTOKEN || true
           ./deploy/packaging/build.sh \
             --rid '${{ matrix.rid }}' \
             --publish-dir '${{ matrix.publish_dir }}' \
@@ -140,7 +147,7 @@ jobs:
           ./deploy/packaging/write-update-manifest.sh \
             --version "$VERSION" \
             --asset-dir release \
-            --download-base "https://assetbee.software/drone" \
+            --download-base "https://mysite.com/drone" \
             --output release/latest.json
           cat release/latest.json
 

@@ -76,6 +76,32 @@ EOF
   chown root:wheel "$SETTINGS" 2>/dev/null || true
 }
 
+# Read a JSON string value for key from settings (best-effort; no python required).
+json_string_field() {
+  key="$1"
+  file="$2"
+  sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$file" 2>/dev/null | head -n 1 || true
+}
+
+# True when Endpoint is https and exactly one of BearerToken / ApiKey is set.
+settings_are_complete() {
+  [ -f "$SETTINGS" ] || return 1
+  ep="$(json_string_field Endpoint "$SETTINGS")"
+  case "$ep" in
+    https://*) ;;
+    *) return 1 ;;
+  esac
+  bt="$(json_string_field BearerToken "$SETTINGS")"
+  ak="$(json_string_field ApiKey "$SETTINGS")"
+  if [ -n "$bt" ] && [ -z "$ak" ]; then
+    return 0
+  fi
+  if [ -n "$ak" ] && [ -z "$bt" ]; then
+    return 0
+  fi
+  return 1
+}
+
 console_user="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
 console_uid=""
 if [ -n "$console_user" ] && [ "$console_user" != "root" ] && [ "$console_user" != "loginwindow" ]; then
@@ -83,24 +109,33 @@ if [ -n "$console_user" ] && [ "$console_user" != "root" ] && [ "$console_user" 
 fi
 
 # Inventory connection — same fields as Windows MSI ConfigDlg.
-# GUI Installer.app installs always prompt (run osascript as the console user so
-# dialogs appear). Silent installs (COMMAND_LINE_INSTALL / install-package.sh)
-# must already have appsettings.json on disk.
-if [ -z "${COMMAND_LINE_INSTALL:-}" ]; then
+# When Jenkins bakes complete settings (like Windows ENDPOINT/BEARERTOKEN), skip
+# prompts so the Installer can Next through. Otherwise prompt (osascript as the
+# console user), prefilling any partial baked defaults. Silent installs must
+# already have appsettings.json.
+if [ -n "${COMMAND_LINE_INSTALL:-}" ]; then
+  if [ ! -f "$SETTINGS" ]; then
+    echo "Silent install requires $SETTINGS first (use install-package.sh --endpoint …)." >&2
+    exit 1
+  fi
+elif settings_are_complete; then
+  echo "Using baked inventory connection from $SETTINGS (GUI prompts skipped)."
+else
   default_endpoint="https://"
+  default_bearer=""
+  default_apikey=""
   if [ -f "$SETTINGS" ]; then
-    # Prefill endpoint from any existing/baked settings without skipping the UI.
-    existing_ep="$(
-      sed -n 's/.*"Endpoint"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SETTINGS" 2>/dev/null | head -n 1 || true
-    )"
+    existing_ep="$(json_string_field Endpoint "$SETTINGS")"
     case "$existing_ep" in
       https://*) default_endpoint="$existing_ep" ;;
     esac
+    default_bearer="$(json_string_field BearerToken "$SETTINGS")"
+    default_apikey="$(json_string_field ApiKey "$SETTINGS")"
   fi
-  # Escape for AppleScript string literal.
-  default_endpoint_as="$(
-    printf '%s' "$default_endpoint" | sed 's/\\/\\\\/g; s/"/\\"/g'
-  )"
+
+  default_endpoint_as="$(printf '%s' "$default_endpoint" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  default_bearer_as="$(printf '%s' "$default_bearer" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  default_apikey_as="$(printf '%s' "$default_apikey" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 
   prompt_script="$(mktemp)"
   cat >"$prompt_script" <<APPLESCRIPT
@@ -112,12 +147,12 @@ try
   set endpointText to text returned of endpointResult
 
   set bearerResult to display dialog "Bearer token (leave blank if using API key)" ¬
-    default answer "" with title dialogTitle with hidden answer ¬
+    default answer "${default_bearer_as}" with title dialogTitle with hidden answer ¬
     buttons {"Cancel", "OK"} default button "OK"
   set bearerText to text returned of bearerResult
 
   set apiResult to display dialog "API key (leave blank if using bearer token)" ¬
-    default answer "" with title dialogTitle with hidden answer ¬
+    default answer "${default_apikey_as}" with title dialogTitle with hidden answer ¬
     buttons {"Cancel", "OK"} default button "OK"
   set apiText to text returned of apiResult
 
@@ -149,9 +184,6 @@ APPLESCRIPT
   apikey="$(printf '%s' "$prompt_result" | awk -F'«»' '{print $3}')"
   write_settings "$endpoint" "$bearer" "$apikey"
   echo "Wrote inventory connection to $SETTINGS"
-elif [ ! -f "$SETTINGS" ]; then
-  echo "Silent install requires $SETTINGS first (use install-package.sh --endpoint …)." >&2
-  exit 1
 fi
 
 if [ -f "$PLIST_SRC" ]; then

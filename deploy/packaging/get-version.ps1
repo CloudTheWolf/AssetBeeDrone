@@ -15,7 +15,13 @@ if (-not [string]::IsNullOrWhiteSpace($ref) -and $ref.StartsWith('refs/tags/v'))
     return
 }
 
-if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_RUN_NUMBER)) {
+# Jenkins: package version patch = BUILD_NUMBER + 13 (lab numbering offset).
+if (-not [string]::IsNullOrWhiteSpace($env:BUILD_NUMBER) -and $env:BUILD_NUMBER -match '^\d+$') {
+    Write-Output ("1.0.{0}" -f ([int]$env:BUILD_NUMBER + 13))
+    return
+}
+
+if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_RUN_NUMBER) -and $env:GITHUB_RUN_NUMBER -match '^\d+$') {
     Write-Output "1.0.$($env:GITHUB_RUN_NUMBER.Trim())"
     return
 }

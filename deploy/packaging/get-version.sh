@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # Prints a SemVer-compatible version for packaging.
-# Priority: VERSION env, git tag (v*), GITHUB_RUN_NUMBER, git commit count, fallback 1.0.0
+# Priority: VERSION env, git tag (v*), Jenkins BUILD_NUMBER+13 → 1.0.N,
+# GITHUB_RUN_NUMBER → 1.0.N, git commit count, fallback 1.0.0
 set -eu
 
 if [ -n "${VERSION:-}" ]; then
@@ -15,8 +16,14 @@ if [ -n "$ref" ] && [ "${ref#refs/tags/v}" != "$ref" ]; then
   exit 0
 fi
 
-if [ -n "${GITHUB_RUN_NUMBER:-}" ]; then
-  printf '1.0.%s\n' "$GITHUB_RUN_NUMBER"
+# Jenkins: package version patch = BUILD_NUMBER + 13 (lab numbering offset).
+if [ -n "${BUILD_NUMBER:-}" ] && [ "${BUILD_NUMBER}" -eq "${BUILD_NUMBER}" ] 2>/dev/null; then
+  printf '1.0.%s\n' "$((BUILD_NUMBER + 13))"
+  exit 0
+fi
+
+if [ -n "${GITHUB_RUN_NUMBER:-}" ] && [ "${GITHUB_RUN_NUMBER}" -eq "${GITHUB_RUN_NUMBER}" ] 2>/dev/null; then
+  printf '1.0.%s\n' "${GITHUB_RUN_NUMBER}"
   exit 0
 fi
 

@@ -67,7 +67,7 @@ tray **Install Update** item remains available if an automatic install fails
 and needs a retry.
 
 The production feed for tagged GitHub Actions releases is
-`https://assetbee.software/drone/latest.json`. Other CI pipelines can bake a
+`https://mysite.com/drone/latest.json`. Other CI pipelines can bake a
 different feed with `-p:UpdateFeedUrl=...`.
 
 Disable at runtime with `Drone__AutoUpdate=false`, or change the
@@ -77,7 +77,7 @@ Local publish example:
 
 ```sh
 dotnet publish -p:PublishProfile=linux-x64 \
-  -p:UpdateFeedUrl=https://assetbee.software/drone/latest.json
+  -p:UpdateFeedUrl=https://mysite.com/drone/latest.json
 ```
 
 `Drone__Type` optionally overrides asset classification with `hardware` or
@@ -187,7 +187,7 @@ Native AOT builds and uploads packages as workflow artifacts. Pushing a `v*` tag
 also creates a GitHub Release from those artifacts. Release assets are
 **Sigstore/Cosign keyless-signed** (OIDC via GitHub Actions); each package ships
 with a `.sigstore.json` bundle plus a signed `SHA256SUMS`. Tagged releases also
-include `latest.json` with download URLs under `https://assetbee.software/drone`,
+include `latest.json` with download URLs under `https://mysite.com/drone`,
 and binaries bake `UpdateFeedUrl` to that host’s `latest.json`. Alternative CI
 pipelines can publish to a private feed and perform Authenticode / Developer ID
 signing (and optional notarization)—not Sigstore.

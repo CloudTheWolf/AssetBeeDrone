@@ -10,8 +10,8 @@ Build an unsigned AssetBee Drone .pkg from a Native AOT publish directory.
 Must run on macOS with pkgbuild / swiftc available.
 
 Optional --endpoint / --bearer-token bake inventory settings into the package
-for silent/lab use. GUI Installer.app installs still prompt in postinstall;
-silent installs use COMMAND_LINE_INSTALL + install-package.sh.
+(same as Windows MSI ENDPOINT/BEARERTOKEN). Complete baked settings let GUI
+installs Next through without prompts; otherwise postinstall prompts.
 EOF
   exit 1
 }
@@ -202,7 +202,7 @@ if [ -n "$endpoint" ] && [ -n "$bearer_token" ]; then
 }
 EOF
   chmod 0600 "$stage/Library/AssetBee/Drone/appsettings.json"
-  echo "Baked inventory endpoint into package (GUI Installer.app still prompts; silent installs use these settings)."
+  echo "Baked inventory endpoint into package (complete settings skip GUI prompts, like Windows MSI)."
 fi
 
 install -m 0755 "$script_dir/scripts/preinstall" "$scripts/preinstall"
