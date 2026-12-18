@@ -225,15 +225,39 @@ work="$(mktemp -d)"
 trap 'rm -rf "$stage" "$scripts" "$work"' EXIT
 
 # Installer would otherwise move the nested apps to wherever another copy with the same
-# bundle ID lives instead of /Library/AssetBee/Drone.
+# bundle ID lives (e.g. /Applications) instead of /Library/AssetBee/Drone, and the
+# LaunchAgent would find no tray. Missing keys default to relocatable, so list every
+# bundle explicitly rather than editing `pkgbuild --analyze` output.
 components="$work/components.plist"
-pkgbuild --analyze --root "$stage" "$components"
-i=0
-while /usr/libexec/PlistBuddy -c "Print :$i:RootRelativeBundlePath" "$components" >/dev/null 2>&1; do
-  /usr/libexec/PlistBuddy -c "Delete :$i:BundleIsRelocatable" "$components" >/dev/null 2>&1 || true
-  /usr/libexec/PlistBuddy -c "Add :$i:BundleIsRelocatable bool false" "$components"
-  i=$((i + 1))
-done
+component_entry() {
+  cat <<EOF
+  <dict>
+    <key>RootRelativeBundlePath</key>
+    <string>$1</string>
+    <key>BundleIsRelocatable</key>
+    <false/>
+    <key>BundleIsVersionChecked</key>
+    <false/>
+    <key>BundleHasStrictIdentifier</key>
+    <false/>
+    <key>BundleOverwriteAction</key>
+    <string>upgrade</string>
+  </dict>
+EOF
+}
+{
+  cat <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+EOF
+  component_entry "Library/AssetBee/Drone/AssetBee.Drone.Tray.app"
+  component_entry "Library/AssetBee/Drone/Uninstall AssetBee Drone.app"
+  echo '</array>'
+  echo '</plist>'
+} >"$components"
+/usr/bin/plutil -lint "$components"
 
 component_pkg="$work/AssetBee.Drone-component.pkg"
 pkgbuild \

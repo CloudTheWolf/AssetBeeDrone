@@ -247,6 +247,8 @@ if [ -f "$TRAY_PLIST_DST" ] && [ -d "$INSTALL_DIR/AssetBee.Drone.Tray.app" ]; th
     launchctl bootstrap "gui/${console_uid}" "$TRAY_PLIST_DST" 2>/dev/null || true
     launchctl kickstart -k "gui/${console_uid}/com.assetbee.drone.tray" 2>/dev/null || true
   fi
+else
+  echo "Menu-bar app not started: missing $TRAY_PLIST_DST or $INSTALL_DIR/AssetBee.Drone.Tray.app" >&2
 fi
 
 exit 0
