@@ -101,6 +101,8 @@ trap 'rm -rf "$stage" "$scripts"' EXIT
 install -d "$stage/Library/AssetBee/Drone"
 cp -R "$publish_dir"/. "$stage/Library/AssetBee/Drone/"
 chmod 0700 "$stage/Library/AssetBee/Drone/AssetBee.Drone"
+# Debug symbols are not needed at install time and can fail Apple notarization.
+rm -rf "$stage/Library/AssetBee/Drone"/*.dSYM
 
 # LaunchDaemon + LaunchAgent plists shipped next to the binary for postinstall.
 install -m 0644 "$macos_dir/com.assetbee.drone.plist" "$stage/Library/AssetBee/Drone/com.assetbee.drone.plist"
@@ -117,6 +119,42 @@ sh "$macos_dir/tray/build-tray-app.sh" \
 chmod +x "$script_dir/build-uninstall-app.sh"
 sh "$script_dir/build-uninstall-app.sh" \
   "$stage/Library/AssetBee/Drone/Uninstall AssetBee Drone.app"
+
+# Nested .app bundles must be Developer ID–signed (hardened runtime) before pkgbuild
+# or Apple notarization returns status Invalid.
+codesign_nested_apps() {
+  identity="${CODESIGN_IDENTITY:-}"
+  entitlements="${CODESIGN_ENTITLEMENTS:-}"
+  if [ -z "$identity" ]; then
+    echo "CODESIGN_IDENTITY not set — nested .app bundles will be unsigned (notarization will fail)." >&2
+    return 0
+  fi
+  command -v codesign >/dev/null 2>&1 || {
+    echo "codesign is required when CODESIGN_IDENTITY is set." >&2
+    exit 1
+  }
+
+  sign_app() {
+    app_path="$1"
+    echo "codesign nested app: $app_path"
+    if [ -n "$entitlements" ]; then
+      codesign --force --options runtime --timestamp \
+        --entitlements "$entitlements" \
+        --sign "$identity" \
+        "$app_path"
+    else
+      codesign --force --options runtime --timestamp \
+        --sign "$identity" \
+        "$app_path"
+    fi
+    codesign --verify --verbose=2 "$app_path"
+  }
+
+  sign_app "$stage/Library/AssetBee/Drone/AssetBee.Drone.Tray.app"
+  sign_app "$stage/Library/AssetBee/Drone/Uninstall AssetBee Drone.app"
+}
+
+codesign_nested_apps
 
 # Optional baked inventory settings (lab Jenkins / silent-friendly packages).
 # Do not ship a secrets-bearing publish-output appsettings otherwise.
