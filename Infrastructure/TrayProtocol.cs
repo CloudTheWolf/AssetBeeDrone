@@ -21,7 +21,12 @@ public sealed record TrayStatusResponse(
     IReadOnlyList<TrayBitLockerVolume>? BitLockerVolumes = null,
     DateTimeOffset? BitLockerStatusUtc = null,
     string? BitLockerStatusDetail = null,
-    bool BitLockerRefreshing = false);
+    bool BitLockerRefreshing = false,
+    bool? FileVaultEnabled = null,
+    bool? FileVaultKeyStored = null,
+    bool FileVaultBusy = false,
+    string? FileVaultResult = null,
+    DateTimeOffset? FileVaultResultUtc = null);
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

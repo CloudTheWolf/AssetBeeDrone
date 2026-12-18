@@ -10,7 +10,9 @@ namespace AssetBeeDrone.Collectors.MacOS;
 public sealed class MacOsInventoryCollector(
     IProcessRunner processRunner,
     TimeProvider timeProvider,
-    IOptions<DroneOptions> options) : InventoryCollectorBase, IDeviceInventoryCollector
+    IOptions<DroneOptions> options,
+    string fileVaultRecoveryKeyPath = FileVaultRecoveryKeyStore.DefaultPath)
+    : InventoryCollectorBase, IDeviceInventoryCollector
 {
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
     private readonly DroneOptions _options = options.Value;
@@ -251,12 +253,45 @@ public sealed class MacOsInventoryCollector(
                 "FileVault status could not be read.");
         }
 
-        string state = result.StandardOutput.Contains("FileVault is On",
-            StringComparison.OrdinalIgnoreCase) ? "encrypted" :
-            result.StandardOutput.Contains("FileVault is Off",
-                StringComparison.OrdinalIgnoreCase) ? "not encrypted" : "unknown";
+        bool? enabled = MacOsFileVaultService.ParseEnabled(result.StandardOutput);
+        string state = enabled switch
+        {
+            true => "encrypted",
+            false => "not encrypted",
+            null => "unknown"
+        };
+        if (enabled != true)
+        {
+            return ProbeValue<IReadOnlyList<EncryptionVolume>>.Available(
+                [new EncryptionVolume("/", "FileVault", state, ProtectionStatus: enabled == false ? "Off" : null)]);
+        }
+
+        // macOS cannot reveal an existing recovery key; only a key Drone captured by rotation
+        // can be reported. Drop it once the Mac no longer has a personal key (removed or replaced
+        // by an institutional key).
+        ProcessResult personal = await processRunner.RunAsync(
+            "fdesetup", ["haspersonalrecoverykey"], ProbeTimeout, cancellationToken);
+        bool hasPersonalKey = !personal.Succeeded ||
+                              !personal.StandardOutput.Trim().Equals("false", StringComparison.OrdinalIgnoreCase);
+        FileVaultRecoveryKeyRecord? stored = hasPersonalKey
+            ? FileVaultRecoveryKeyStore.TryRead(fileVaultRecoveryKeyPath)
+            : null;
+        if (stored is null)
+        {
+            return ProbeValue<IReadOnlyList<EncryptionVolume>>.Available(
+                [new EncryptionVolume("/", "FileVault", state, ProtectionStatus: "On")]);
+        }
+
         return ProbeValue<IReadOnlyList<EncryptionVolume>>.Available(
-            [new EncryptionVolume("/", "FileVault", state)]);
+        [
+            new EncryptionVolume(
+                "/",
+                "FileVault",
+                state,
+                [stored.RecoveryKey],
+                [new BitLockerKeyProtector("FileVaultPersonalRecoveryKey", stored.RecoveryKey)],
+                "On")
+        ]);
     }
 
     private async Task<ProbeValue<DomainWorkspaceInfo>> CollectDomainAsync(

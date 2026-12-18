@@ -10,6 +10,8 @@ private let statusPath = ipcDirectory + "/status.json"
 private let syncRequestPath = ipcDirectory + "/sync.request"
 private let checkUpdateRequestPath = ipcDirectory + "/checkupdate.request"
 private let installRequestPath = ipcDirectory + "/install.request"
+private let fileVaultRequestPath = ipcDirectory + "/filevault.request"
+private let fileVaultRequestTimeout: TimeInterval = 150
 
 private struct TrayStatus: Decodable {
     var lastSuccessUtc: String?
@@ -24,6 +26,16 @@ private struct TrayStatus: Decodable {
     var quitTray: Bool?
     var serviceVersion: String?
     var lastUpdateCheckMessage: String?
+    var fileVaultEnabled: Bool?
+    var fileVaultKeyStored: Bool?
+    var fileVaultBusy: Bool?
+    var fileVaultResult: String?
+    var fileVaultResultUtc: String?
+}
+
+private struct PendingFileVaultRequest {
+    let submittedAt: Date
+    let credentialsURL: URL
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -31,17 +43,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var refreshTimer: Timer?
     private var startedAt = Date()
     private var lastServiceVersion: String?
+    private var pendingFileVault: PendingFileVaultRequest?
 
     private let lastSyncItem = NSMenuItem(title: "Last sync: …", action: nil, keyEquivalent: "")
     private let syncNowItem = NSMenuItem(title: "Sync Now", action: #selector(syncNow), keyEquivalent: "")
     private let checkUpdatesItem = NSMenuItem(title: "Check for Updates", action: #selector(checkUpdates), keyEquivalent: "")
     private let installUpdateItem = NSMenuItem(title: "Install Update", action: #selector(installUpdate), keyEquivalent: "")
+    private let fileVaultItem = NSMenuItem(title: "Back Up FileVault Recovery Key…", action: #selector(backUpFileVaultKey), keyEquivalent: "")
     private let aboutItem = NSMenuItem(title: "About", action: #selector(showAbout), keyEquivalent: "")
     private let quitItem = NSMenuItem(title: "Quit", action: #selector(quitTray), keyEquivalent: "q")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         lastSyncItem.isEnabled = false
         installUpdateItem.isHidden = true
+        fileVaultItem.isHidden = true
 
         let menu = NSMenu()
         menu.addItem(lastSyncItem)
@@ -49,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(syncNowItem)
         menu.addItem(checkUpdatesItem)
         menu.addItem(installUpdateItem)
+        menu.addItem(fileVaultItem)
         menu.addItem(NSMenuItem.separator())
         menu.addItem(aboutItem)
         menu.addItem(quitItem)
@@ -87,16 +103,116 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let status = readStatus()
         let service = status?.serviceVersion ?? "…"
         let tray = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        let alert = NSAlert()
+        let alert = makeAlert()
         alert.messageText = "AssetBee Drone"
         alert.informativeText = "Service: \(service)\nMenu bar: \(tray)\n\nInventory agent for AssetBee."
+        alert.runModal()
+    }
+
+    @objc private func backUpFileVaultKey() {
+        guard pendingFileVault == nil else { return }
+
+        let alert = makeAlert()
+        alert.messageText = "Back Up FileVault Recovery Key"
+        alert.informativeText =
+            "macOS does not allow the current recovery key to be read, so AssetBee Drone will " +
+            "create a new one and send it to AssetBee. The old recovery key will stop working.\n\n" +
+            "Enter the name and password of a user who can unlock this Mac."
+
+        let userField = NSTextField(frame: NSRect(x: 0, y: 30, width: 280, height: 24))
+        userField.placeholderString = "User name"
+        userField.stringValue = NSUserName()
+        let passwordField = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        passwordField.placeholderString = "Password"
+        let fields = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 54))
+        fields.addSubview(userField)
+        fields.addSubview(passwordField)
+        alert.accessoryView = fields
+        alert.addButton(withTitle: "Create Key")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = passwordField
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let user = userField.stringValue.trimmingCharacters(in: .whitespaces)
+        let password = passwordField.stringValue
+        guard !user.isEmpty, !password.isEmpty else {
+            showFileVaultResult("A user name and password are required.")
+            return
+        }
+
+        do {
+            pendingFileVault = try submitFileVaultRequest(user: user, password: password)
+            fileVaultItem.isEnabled = false
+            fileVaultItem.title = "Creating FileVault Recovery Key…"
+        } catch {
+            showFileVaultResult("Could not send the request to the AssetBee Drone service. \(error.localizedDescription)")
+        }
+    }
+
+    /// Credentials go in a file only this user can read (in the per-user temp folder); the
+    /// root service reads it, passes it to fdesetup, and deletes it.
+    private func submitFileVaultRequest(user: String, password: String) throws -> PendingFileVaultRequest {
+        let credentials = try PropertyListSerialization.data(
+            fromPropertyList: ["Username": user, "Password": password],
+            format: .xml,
+            options: 0)
+        let credentialsURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("assetbee-filevault-\(UUID().uuidString).plist")
+        guard FileManager.default.createFile(
+            atPath: credentialsURL.path,
+            contents: credentials,
+            attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+
+        do {
+            let request = try JSONSerialization.data(withJSONObject: ["credentialsPath": credentialsURL.path])
+            try request.write(to: URL(fileURLWithPath: fileVaultRequestPath), options: .atomic)
+        } catch {
+            try? FileManager.default.removeItem(at: credentialsURL)
+            throw error
+        }
+
+        return PendingFileVaultRequest(submittedAt: Date(), credentialsURL: credentialsURL)
+    }
+
+    private func checkPendingFileVault(_ status: TrayStatus?) {
+        guard let pending = pendingFileVault else { return }
+
+        var message: String?
+        if let result = status?.fileVaultResult,
+           let resultUtc = status?.fileVaultResultUtc,
+           let date = parseIso8601(resultUtc),
+           date >= pending.submittedAt.addingTimeInterval(-1) {
+            message = result
+        } else if Date().timeIntervalSince(pending.submittedAt) > fileVaultRequestTimeout {
+            message = "The AssetBee Drone service did not respond. Make sure it is running and try again."
+        }
+
+        guard let message else { return }
+        try? FileManager.default.removeItem(at: pending.credentialsURL)
+        pendingFileVault = nil
+        fileVaultItem.title = "Back Up FileVault Recovery Key…"
+        showFileVaultResult(message)
+    }
+
+    private func showFileVaultResult(_ message: String) {
+        let alert = makeAlert()
+        alert.messageText = "FileVault Recovery Key"
+        alert.informativeText = message
+        alert.runModal()
+    }
+
+    private func makeAlert() -> NSAlert {
+        let alert = NSAlert()
         alert.alertStyle = .informational
         if let url = Bundle.main.url(forResource: "logo", withExtension: "png"),
            let icon = NSImage(contentsOf: url) {
             alert.icon = icon
         }
         NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        return alert
     }
 
     @objc private func quitTray() {
@@ -112,17 +228,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        checkPendingFileVault(status)
+
         if !alive {
             lastSyncItem.title = "Last sync: service not running"
             syncNowItem.isEnabled = false
             checkUpdatesItem.isEnabled = false
             installUpdateItem.isHidden = true
+            fileVaultItem.isHidden = pendingFileVault == nil
             statusItem.button?.toolTip = "AssetBee Drone (service not running)"
             return
         }
 
         syncNowItem.isEnabled = !(status?.busy == true || status?.running == true)
         checkUpdatesItem.isEnabled = true
+
+        let needsFileVaultKey = status?.fileVaultEnabled == true && status?.fileVaultKeyStored != true
+        fileVaultItem.isHidden = !needsFileVaultKey && pendingFileVault == nil
+        fileVaultItem.isEnabled = pendingFileVault == nil && status?.fileVaultBusy != true
 
         if let last = status?.lastSuccessUtc, let date = parseIso8601(last) {
             let formatter = RelativeDateTimeFormatter()

@@ -145,6 +145,14 @@ if (OperatingSystem.IsWindows())
     builder.Services.AddWindowsService(options => options.ServiceName = "AssetBee Drone");
 }
 
+if (OperatingSystem.IsMacOS())
+{
+    builder.Services.AddSingleton(services => new MacOsFileVaultService(
+        services.GetRequiredService<IProcessRunner>(),
+        services.GetRequiredService<TimeProvider>(),
+        services.GetRequiredService<ILogger<MacOsFileVaultService>>()));
+}
+
 if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
 {
     // File IPC for the notification-area / menu-bar companion (Windows tray or macOS status item).
@@ -155,7 +163,8 @@ if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
             services.GetService<IUpdateCheckController>(),
             services.GetRequiredService<IBitLockerStatusService>(),
             services.GetRequiredService<TimeProvider>(),
-            services.GetRequiredService<ILogger<TrayFileIpcServer>>()));
+            services.GetRequiredService<ILogger<TrayFileIpcServer>>(),
+            services.GetService<MacOsFileVaultService>()));
 }
 else if (OperatingSystem.IsLinux())
 {

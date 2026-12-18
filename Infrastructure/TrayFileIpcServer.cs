@@ -14,6 +14,7 @@ public static class TrayIpcPaths
     public const string InstallRequestFileName = "install.request";
     public const string CheckUpdateRequestFileName = "checkupdate.request";
     public const string BitLockerRequestFileName = "bitlocker.request";
+    public const string FileVaultRequestFileName = "filevault.request";
 
     public static string GetDirectoryPath()
     {
@@ -44,6 +45,9 @@ public static class TrayIpcPaths
 
     public static string BitLockerRequestPath =>
         Path.Combine(GetDirectoryPath(), BitLockerRequestFileName);
+
+    public static string FileVaultRequestPath =>
+        Path.Combine(GetDirectoryPath(), FileVaultRequestFileName);
 }
 
 /// <summary>
@@ -56,9 +60,11 @@ public sealed class TrayFileIpcServer(
     IUpdateCheckController? updateCheckController,
     IBitLockerStatusService bitLockerStatusService,
     TimeProvider timeProvider,
-    ILogger<TrayFileIpcServer> logger) : BackgroundService
+    ILogger<TrayFileIpcServer> logger,
+    MacOsFileVaultService? fileVaultService = null) : BackgroundService
 {
     private CancellationToken _appStopping;
+    private int _fileVaultRunning;
     private DateTimeOffset? _fallbackLastCheckUtc;
     private string? _fallbackLastCheckMessage;
 
@@ -92,6 +98,12 @@ public sealed class TrayFileIpcServer(
                 await ProcessCheckUpdateRequestAsync(stoppingToken);
                 await ProcessInstallRequestAsync(stoppingToken);
                 await ProcessBitLockerRequestAsync(stoppingToken);
+                ProcessFileVaultRequest();
+                if (fileVaultService is not null)
+                {
+                    await fileVaultService.RefreshStatusIfStaleAsync(stoppingToken);
+                }
+
                 await WriteStatusAsync(syncController.GetStatus(), message: null, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -160,6 +172,42 @@ public sealed class TrayFileIpcServer(
 
         await WriteStatusAsync(syncController.GetStatus(), "Reading BitLocker status…", cancellationToken);
         _ = RunBitLockerRefreshInBackgroundAsync();
+    }
+
+    private void ProcessFileVaultRequest()
+    {
+        if (fileVaultService is null || !File.Exists(TrayIpcPaths.FileVaultRequestPath) ||
+            Interlocked.CompareExchange(ref _fileVaultRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _ = RunFileVaultRotationInBackgroundAsync();
+    }
+
+    private async Task RunFileVaultRotationInBackgroundAsync()
+    {
+        try
+        {
+            bool? saved = await fileVaultService!.HandleRequestFileAsync(
+                TrayIpcPaths.FileVaultRequestPath, _appStopping);
+            if (saved == true)
+            {
+                // Report the new key right away instead of waiting for the next interval.
+                await syncController.RequestSyncAsync(_appStopping);
+            }
+        }
+        catch (OperationCanceledException) when (_appStopping.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Tray-triggered FileVault recovery key rotation failed");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _fileVaultRunning, 0);
+        }
     }
 
     private async Task RunBitLockerRefreshInBackgroundAsync()
@@ -383,6 +431,7 @@ public sealed class TrayFileIpcServer(
              !string.IsNullOrWhiteSpace(update.Version)));
 
         BitLockerStatusSnapshot bitLocker = bitLockerStatusService.GetSnapshot();
+        FileVaultSnapshot? fileVault = fileVaultService?.GetSnapshot();
         TrayStatusResponse response = new(
             status.LastRunUtc,
             status.LastSuccessUtc,
@@ -404,7 +453,12 @@ public sealed class TrayFileIpcServer(
             BitLockerVolumes: bitLocker.Volumes,
             BitLockerStatusUtc: bitLocker.CollectedAtUtc,
             BitLockerStatusDetail: bitLocker.Detail,
-            BitLockerRefreshing: bitLocker.Refreshing);
+            BitLockerRefreshing: bitLocker.Refreshing,
+            FileVaultEnabled: fileVault?.Enabled,
+            FileVaultKeyStored: fileVault?.KeyStored,
+            FileVaultBusy: fileVaultService?.Busy == true,
+            FileVaultResult: fileVault?.LastResult,
+            FileVaultResultUtc: fileVault?.LastResultUtc);
 
         string json = JsonSerializer.Serialize(response, TrayJsonContext.Default.TrayStatusResponse);
         string path = TrayIpcPaths.StatusPath;
