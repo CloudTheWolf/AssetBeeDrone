@@ -351,10 +351,18 @@ public sealed class MacOsInventoryCollector(
                 Detail: ExtractValue(xprotect.StandardOutput, "version")));
         }
 
-        AddSecurityApp(products, "Microsoft Defender for Endpoint",
-            "/Applications/Microsoft Defender.app");
-        AddSecurityApp(products, "CrowdStrike Falcon", "/Applications/Falcon.app");
-        AddSecurityApp(products, "SentinelOne", "/Applications/SentinelOne");
+        HashSet<string> appleTools = [];
+        foreach ((string name, string path) in MacOsSecurityProducts.AppleMalwareRemovalTools)
+        {
+            if (Directory.Exists(path) && appleTools.Add(name))
+            {
+                string? version = await ReadAppVersionAsync(path, cancellationToken);
+                products.Add(new AntivirusInfo(
+                    name, "installed", true, Detail: version is null ? path : $"{path} {version}"));
+            }
+        }
+
+        products.AddRange(await CollectThirdPartySecurityProductsAsync(cancellationToken));
 
         return new ProbeValue<IReadOnlyList<AntivirusInfo>>(
             ProbeStatus.Available,
@@ -370,12 +378,197 @@ public sealed class MacOsInventoryCollector(
         }
     }
 
-    private static void AddSecurityApp(List<AntivirusInfo> products, string name, string path)
+    private sealed class SecurityFinding
     {
-        if (Directory.Exists(path))
+        public string State { get; set; } = "installed";
+        public bool? Enabled { get; set; }
+        public List<string> Details { get; } = [];
+    }
+
+    // Strongest evidence wins: an Endpoint Security extension's own state, then a running
+    // launchd job, then mere presence on disk.
+    private static int StateRank(string state) => state switch
+    {
+        "enabled" => 3,
+        "disabled" => 2,
+        "running" => 1,
+        _ => 0
+    };
+
+    private async Task<IEnumerable<AntivirusInfo>> CollectThirdPartySecurityProductsAsync(
+        CancellationToken cancellationToken)
+    {
+        Dictionary<string, SecurityFinding> found = new(StringComparer.OrdinalIgnoreCase);
+
+        void Note(string name, string detail, string state = "installed", bool? enabled = null)
         {
-            products.Add(new AntivirusInfo(name, "installed", Detail: path));
+            if (!found.TryGetValue(name, out SecurityFinding? finding))
+            {
+                finding = new SecurityFinding();
+                found[name] = finding;
+            }
+
+            if (!finding.Details.Contains(detail))
+            {
+                finding.Details.Add(detail);
+            }
+
+            if (StateRank(state) > StateRank(finding.State))
+            {
+                finding.State = state;
+                finding.Enabled = enabled;
+            }
         }
+
+        ProcessResult extensions = await processRunner.RunAsync(
+            "systemextensionsctl", ["list"], ProbeTimeout, cancellationToken);
+        if (extensions.Succeeded)
+        {
+            foreach (MacOsSecurityProducts.EndpointSecurityExtension extension in
+                     MacOsSecurityProducts.ParseEndpointSecurityExtensions(extensions.StandardOutput))
+            {
+                if (MacOsSecurityProducts.IsApple(extension.BundleId))
+                {
+                    continue;
+                }
+
+                string name = MacOsSecurityProducts.MatchBundleId(extension.BundleId, isExtension: true)?.Name
+                              ?? (string.IsNullOrWhiteSpace(extension.DisplayName)
+                                  ? extension.BundleId
+                                  : extension.DisplayName);
+                Note(
+                    name,
+                    $"Endpoint Security extension {extension.BundleId}" +
+                    (extension.Version is null ? string.Empty : $" {extension.Version}"),
+                    extension.Enabled ? "enabled" : "disabled",
+                    extension.Enabled);
+            }
+        }
+
+        ProcessResult launchctl = await processRunner.RunAsync(
+            "launchctl", ["list"], ProbeTimeout, cancellationToken);
+        if (launchctl.Succeeded)
+        {
+            foreach ((string label, bool running) in
+                     MacOsSecurityProducts.ParseLaunchctlList(launchctl.StandardOutput))
+            {
+                if (running && MacOsSecurityProducts.MatchBundleId(label) is { } product)
+                {
+                    Note(product.Name, $"launchd job {label}", "running", true);
+                }
+            }
+        }
+
+        foreach (string directory in (string[])["/Library/LaunchDaemons", "/Library/LaunchAgents"])
+        {
+            foreach (string plist in EnumerateFilesSafe(directory, "*.plist"))
+            {
+                string label = Path.GetFileNameWithoutExtension(plist);
+                if (MacOsSecurityProducts.MatchBundleId(label) is { } product)
+                {
+                    Note(product.Name, $"{directory}/{label}.plist");
+                }
+            }
+        }
+
+        ProcessResult packages = await processRunner.RunAsync(
+            "pkgutil", ["--pkgs"], ProbeTimeout, cancellationToken);
+        if (packages.Succeeded)
+        {
+            HashSet<string> reported = new(StringComparer.OrdinalIgnoreCase);
+            foreach (string packageId in packages.StandardOutput.Split('\n'))
+            {
+                string id = packageId.Trim();
+                // One receipt per product is enough evidence; suites install dozens.
+                if (id.Length > 0 &&
+                    MacOsSecurityProducts.MatchBundleId(id) is { } product &&
+                    reported.Add(product.Name))
+                {
+                    Note(product.Name, $"package {id}");
+                }
+            }
+        }
+
+        // First install location per product: name matches in the usual folders, then exact paths.
+        Dictionary<string, string> installPaths = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string root in MacOsSecurityProducts.KeywordSearchRoots)
+        {
+            foreach (string entry in EnumerateEntriesSafe(root))
+            {
+                if (MacOsSecurityProducts.MatchName(Path.GetFileName(entry)) is { } product)
+                {
+                    installPaths.TryAdd(product.Name, $"{root}/{Path.GetFileName(entry)}");
+                }
+            }
+        }
+
+        foreach (MacOsSecurityProducts.Product product in MacOsSecurityProducts.Catalog)
+        {
+            if (installPaths.ContainsKey(product.Name))
+            {
+                continue;
+            }
+
+            string? path = product.Paths?.FirstOrDefault(
+                candidate => Directory.Exists(candidate) || File.Exists(candidate));
+            if (path is not null)
+            {
+                installPaths[product.Name] = path;
+            }
+        }
+
+        foreach ((string name, string path) in installPaths)
+        {
+            string? version = path.EndsWith(".app", StringComparison.OrdinalIgnoreCase)
+                ? await ReadAppVersionAsync(path, cancellationToken)
+                : null;
+            Note(name, version is null ? path : $"{path} {version}");
+        }
+
+        return found.Select(entry => new AntivirusInfo(
+            entry.Key,
+            entry.Value.State,
+            entry.Value.Enabled,
+            Detail: string.Join("; ", entry.Value.Details)));
+    }
+
+    private static IEnumerable<string> EnumerateEntriesSafe(string directory)
+    {
+        try
+        {
+            return Directory.Exists(directory)
+                ? Directory.GetFileSystemEntries(directory)
+                : [];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static IEnumerable<string> EnumerateFilesSafe(string directory, string pattern)
+    {
+        try
+        {
+            return Directory.Exists(directory)
+                ? Directory.GetFiles(directory, pattern)
+                : [];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private async Task<string?> ReadAppVersionAsync(string appPath, CancellationToken cancellationToken)
+    {
+        ProcessResult result = await processRunner.RunAsync(
+            "plutil",
+            ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", Path.Combine(appPath, "Contents", "Info.plist")],
+            ProbeTimeout,
+            cancellationToken);
+        string version = result.StandardOutput.Trim();
+        return result.Succeeded && version.Length > 0 ? version : null;
     }
 
     private static string? ExtractValue(string content, string key)

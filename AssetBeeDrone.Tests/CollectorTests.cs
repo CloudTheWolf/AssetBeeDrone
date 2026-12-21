@@ -386,7 +386,11 @@ public sealed class CollectorTests
             ("profiles", _) => new ProcessResult(0,
                 "Enrolled via DEP: Yes\nMDM enrollment: Yes\n", string.Empty),
             ("spctl", _) => new ProcessResult(0, "assessments enabled\n", string.Empty),
-            ("pkgutil", "--pkgs") => new ProcessResult(0, "com.example.app\n", string.Empty),
+            ("systemextensionsctl", "list") => new ProcessResult(0, MacSystemExtensionsList, string.Empty),
+            ("launchctl", "list") => new ProcessResult(0,
+                "PID\tStatus\tLabel\n412\t0\tcom.f-secure.fsmac.daemon\n-\t0\tcom.f-secure.idle\n", string.Empty),
+            ("pkgutil", "--pkgs") => new ProcessResult(0,
+                "com.example.app\ncom.f-secure.fsmac.core\ncom.f-secure.fsmac.ui\n", string.Empty),
             ("pkgutil", string value) when value.StartsWith("--pkg-info ", StringComparison.Ordinal) =>
                 new ProcessResult(0, "version: 2.1.0\n", string.Empty),
             ("pkgutil", _) => new ProcessResult(0, "version: 2169\n", string.Empty),
@@ -405,6 +409,17 @@ public sealed class CollectorTests
         Assert.Equal("encrypted", inventory.DiskEncryption.Value![0].State);
         Assert.True(inventory.DomainWorkspace.Value?.WorkspaceJoined);
         Assert.Contains(inventory.Antivirus.Value!, item => item.Name == "XProtect");
+        Assert.Contains(inventory.Antivirus.Value!, item =>
+            item is { Name: "Microsoft Defender for Endpoint", State: "enabled", Enabled: true });
+        Assert.Contains(inventory.Antivirus.Value!, item =>
+            item is { Name: "Acme Endpoint Shield", State: "enabled", Enabled: true });
+        Assert.DoesNotContain(inventory.Antivirus.Value!, item => item.Name == "Sophos");
+        AntivirusInfo fSecure = Assert.Single(inventory.Antivirus.Value!, item => item.Name == "F-Secure");
+        Assert.Equal("running", fSecure.State);
+        Assert.True(fSecure.Enabled);
+        Assert.Equal("launchd job com.f-secure.fsmac.daemon; package com.f-secure.fsmac.core", fSecure.Detail);
+        Assert.DoesNotContain(inventory.Antivirus.Value!, item =>
+            item.Detail?.Contains("com.apple.", StringComparison.Ordinal) == true);
         Assert.Contains(inventory.Updates.Value!.Available,
             update => update.Id.Contains("15.2"));
         Assert.Contains(inventory.Updates.Value.Installed,
@@ -443,6 +458,81 @@ public sealed class CollectorTests
         await File.ReadAllTextAsync(
             Path.Combine(AppContext.BaseDirectory, "Fixtures", name),
             CancellationToken.None);
+
+    // Sophos is waiting to be removed, so it must not be reported; the Apple extension is skipped.
+    private const string MacSystemExtensionsList =
+        "4 extension(s)\n" +
+        "--- com.apple.system_extension.endpoint_security\n" +
+        "enabled\tactive\tteamID\tbundleID (version)\tname\t[state]\n" +
+        "*\t*\tUBF8T346G9\tcom.microsoft.wdav.epsext (101.24092.0004/101.24092.0004)\tMicrosoft Defender Endpoint Security Extension\t[activated enabled]\n" +
+        "*\t*\tABCDE12345\tcom.acme.shield.extension (3.2/3.2)\tAcme Endpoint Shield\t[activated enabled]\n" +
+        "\t\t2H5GFH3774\tcom.sophos.endpoint.scanextension (1.0/1.0)\tSophos Scan Extension\t[terminated waiting to uninstall on reboot]\n" +
+        "*\t*\t0000000000\tcom.apple.example.es (1.0/1.0)\tApple ES\t[activated enabled]\n" +
+        "--- com.apple.system_extension.network_extension\n" +
+        "enabled\tactive\tteamID\tbundleID (version)\tname\t[state]\n" +
+        "*\t*\tUBF8T346G9\tcom.microsoft.wdav.netext (101.1/101.1)\tMicrosoft Defender Network Extension\t[activated enabled]\n";
+
+    [Fact]
+    public void Mac_endpoint_security_parser_reads_state_and_version()
+    {
+        IReadOnlyList<MacOsSecurityProducts.EndpointSecurityExtension> extensions =
+            MacOsSecurityProducts.ParseEndpointSecurityExtensions(MacSystemExtensionsList);
+
+        Assert.Equal(3, extensions.Count);
+        MacOsSecurityProducts.EndpointSecurityExtension defender = extensions[0];
+        Assert.Equal("com.microsoft.wdav.epsext", defender.BundleId);
+        Assert.Equal("101.24092.0004", defender.Version);
+        Assert.True(defender.Enabled);
+        Assert.Equal("Microsoft Defender for Endpoint",
+            MacOsSecurityProducts.MatchBundleId(defender.BundleId)?.Name);
+        Assert.Null(MacOsSecurityProducts.MatchBundleId("com.acme.shield.extension"));
+        Assert.Equal("WatchGuard / Panda Security",
+            MacOsSecurityProducts.MatchBundleId("com.pandasecurity.agent")?.Name);
+        Assert.Equal("WatchGuard / Panda Security",
+            MacOsSecurityProducts.MatchBundleId("com.watchguard.epdr.daemon")?.Name);
+        Assert.DoesNotContain(extensions, extension => extension.BundleId.Contains("netext"));
+    }
+
+    [Theory]
+    [InlineData("ESET Endpoint Security.app", "ESET")]
+    [InlineData("F-Secure.app", "F-Secure")]
+    [InlineData("Panda Dome.app", "WatchGuard / Panda Security")]
+    [InlineData("WatchGuard Endpoint Security.app", "WatchGuard / Panda Security")]
+    [InlineData("Sophos Anti-Virus", "Sophos")]
+    [InlineData("AVG AntiVirus.app", "AVG AntiVirus")]
+    [InlineData("ClamXAV.app", "ClamXAV")]
+    [InlineData("ClamAV", "ClamAV")]
+    [InlineData("LuLu.app", "Objective-See LuLu")]
+    [InlineData("CleanMyMac X.app", "CleanMyMac")]
+    [InlineData("DNSWatchGO.app", "WatchGuard / Panda Security")]
+    [InlineData("Bitdefender GravityZone", "Bitdefender")]
+    [InlineData("Reset Tool.app", null)]
+    [InlineData("Pandora.app", null)]
+    [InlineData("Safari.app", null)]
+    public void Mac_security_catalog_matches_install_names_on_whole_words(string entry, string? expected)
+    {
+        Assert.Equal(expected, MacOsSecurityProducts.MatchName(entry)?.Name);
+    }
+
+    [Fact]
+    public void Mac_security_catalog_counts_kandji_only_through_its_endpoint_security_extension()
+    {
+        Assert.Null(MacOsSecurityProducts.MatchBundleId("io.kandji.KandjiAgent"));
+        Assert.Equal("Kandji EDR",
+            MacOsSecurityProducts.MatchBundleId("io.kandji.KandjiAgent.ESF-Extension", isExtension: true)?.Name);
+        Assert.Equal("CleanMyMac", MacOsSecurityProducts.MatchBundleId("com.macpaw.CleanMyMac5")?.Name);
+        Assert.Equal("Moonlock", MacOsSecurityProducts.MatchBundleId("com.macpaw.moonlock.engine")?.Name);
+    }
+
+    [Fact]
+    public void Mac_security_catalog_has_unique_names_and_prefixes()
+    {
+        Assert.Equal(
+            MacOsSecurityProducts.Catalog.Length,
+            MacOsSecurityProducts.Catalog.Select(product => product.Name).Distinct().Count());
+        string[] prefixes = MacOsSecurityProducts.Catalog.SelectMany(product => product.BundleIdPrefixes).ToArray();
+        Assert.Equal(prefixes.Length, prefixes.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+    }
 
     private static ProcessResult Missing(string file) =>
         new(-1, string.Empty, $"{file} unavailable");
