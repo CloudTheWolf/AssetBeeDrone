@@ -230,6 +230,11 @@ if [ -d "$UNINSTALL_APP_SRC" ]; then
   chown -R root:wheel "$UNINSTALL_APP_DST"
   chmod -R a+rX "$UNINSTALL_APP_DST"
   /usr/bin/xattr -dr com.apple.quarantine "$UNINSTALL_APP_DST" 2>/dev/null || true
+  # Finder/Launchpad cache icons per bundle; re-register so upgrades show the trash badge
+  # instead of the bee icon earlier versions used.
+  touch "$UNINSTALL_APP_DST"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+    -f "$UNINSTALL_APP_DST" 2>/dev/null || true
 fi
 
 install -d -m 0777 /var/lib/AssetBee/Drone 2>/dev/null || true
