@@ -388,7 +388,8 @@ public sealed class CollectorTests
             ("spctl", _) => new ProcessResult(0, "assessments enabled\n", string.Empty),
             ("systemextensionsctl", "list") => new ProcessResult(0, MacSystemExtensionsList, string.Empty),
             ("launchctl", "list") => new ProcessResult(0,
-                "PID\tStatus\tLabel\n412\t0\tcom.f-secure.fsmac.daemon\n-\t0\tcom.f-secure.idle\n", string.Empty),
+                "PID\tStatus\tLabel\n412\t0\tcom.f-secure.fsmac.daemon\n413\t0\tcom.f-secure.fsmac.scanner\n" +
+                "414\t0\tcom.f-secure.fsmac.updater\n-\t0\tcom.f-secure.idle\n", string.Empty),
             ("pkgutil", "--pkgs") => new ProcessResult(0,
                 "com.example.app\ncom.f-secure.fsmac.core\ncom.f-secure.fsmac.ui\n", string.Empty),
             ("pkgutil", string value) when value.StartsWith("--pkg-info ", StringComparison.Ordinal) =>
@@ -417,7 +418,11 @@ public sealed class CollectorTests
         AntivirusInfo fSecure = Assert.Single(inventory.Antivirus.Value!, item => item.Name == "F-Secure");
         Assert.Equal("running", fSecure.State);
         Assert.True(fSecure.Enabled);
-        Assert.Equal("launchd job com.f-secure.fsmac.daemon; package com.f-secure.fsmac.core", fSecure.Detail);
+        Assert.Equal(
+            "launchd job com.f-secure.fsmac.daemon (+2 more); package com.f-secure.fsmac.core",
+            fSecure.Detail);
+        Assert.All(inventory.Antivirus.Value!, item =>
+            Assert.True((item.Detail?.Length ?? 0) <= MacOsInventoryCollector.MaxSecurityDetailLength));
         Assert.DoesNotContain(inventory.Antivirus.Value!, item =>
             item.Detail?.Contains("com.apple.", StringComparison.Ordinal) == true);
         Assert.Contains(inventory.Updates.Value!.Available,

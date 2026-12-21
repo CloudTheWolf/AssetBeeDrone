@@ -382,8 +382,35 @@ public sealed class MacOsInventoryCollector(
     {
         public string State { get; set; } = "installed";
         public bool? Enabled { get; set; }
-        public List<string> Details { get; } = [];
+
+        // First example per evidence kind plus a count of the rest: suites register dozens
+        // of launchd jobs and plists, and the API rejects details over 1000 characters.
+        public List<(string Kind, string Example, int More)> Evidence { get; } = [];
+
+        public void Add(string kind, string detail)
+        {
+            int index = Evidence.FindIndex(e => e.Kind == kind);
+            if (index < 0)
+            {
+                Evidence.Add((kind, detail, 0));
+            }
+            else if (Evidence[index].Example != detail)
+            {
+                Evidence[index] = Evidence[index] with { More = Evidence[index].More + 1 };
+            }
+        }
+
+        public string Detail()
+        {
+            string detail = string.Join("; ", Evidence.Select(e =>
+                e.More == 0 ? e.Example : $"{e.Example} (+{e.More} more)"));
+            return detail.Length <= MaxSecurityDetailLength
+                ? detail
+                : detail[..(MaxSecurityDetailLength - 3)] + "...";
+        }
     }
+
+    internal const int MaxSecurityDetailLength = 1000;
 
     // Strongest evidence wins: an Endpoint Security extension's own state, then a running
     // launchd job, then mere presence on disk.
@@ -400,7 +427,7 @@ public sealed class MacOsInventoryCollector(
     {
         Dictionary<string, SecurityFinding> found = new(StringComparer.OrdinalIgnoreCase);
 
-        void Note(string name, string detail, string state = "installed", bool? enabled = null)
+        void Note(string name, string kind, string detail, string state = "installed", bool? enabled = null)
         {
             if (!found.TryGetValue(name, out SecurityFinding? finding))
             {
@@ -408,10 +435,7 @@ public sealed class MacOsInventoryCollector(
                 found[name] = finding;
             }
 
-            if (!finding.Details.Contains(detail))
-            {
-                finding.Details.Add(detail);
-            }
+            finding.Add(kind, detail);
 
             if (StateRank(state) > StateRank(finding.State))
             {
@@ -438,6 +462,7 @@ public sealed class MacOsInventoryCollector(
                                   : extension.DisplayName);
                 Note(
                     name,
+                    "extension",
                     $"Endpoint Security extension {extension.BundleId}" +
                     (extension.Version is null ? string.Empty : $" {extension.Version}"),
                     extension.Enabled ? "enabled" : "disabled",
@@ -454,7 +479,7 @@ public sealed class MacOsInventoryCollector(
             {
                 if (running && MacOsSecurityProducts.MatchBundleId(label) is { } product)
                 {
-                    Note(product.Name, $"launchd job {label}", "running", true);
+                    Note(product.Name, "launchd", $"launchd job {label}", "running", true);
                 }
             }
         }
@@ -466,7 +491,7 @@ public sealed class MacOsInventoryCollector(
                 string label = Path.GetFileNameWithoutExtension(plist);
                 if (MacOsSecurityProducts.MatchBundleId(label) is { } product)
                 {
-                    Note(product.Name, $"{directory}/{label}.plist");
+                    Note(product.Name, "plist", $"{directory}/{label}.plist");
                 }
             }
         }
@@ -484,7 +509,7 @@ public sealed class MacOsInventoryCollector(
                     MacOsSecurityProducts.MatchBundleId(id) is { } product &&
                     reported.Add(product.Name))
                 {
-                    Note(product.Name, $"package {id}");
+                    Note(product.Name, "package", $"package {id}");
                 }
             }
         }
@@ -522,14 +547,14 @@ public sealed class MacOsInventoryCollector(
             string? version = path.EndsWith(".app", StringComparison.OrdinalIgnoreCase)
                 ? await ReadAppVersionAsync(path, cancellationToken)
                 : null;
-            Note(name, version is null ? path : $"{path} {version}");
+            Note(name, "path", version is null ? path : $"{path} {version}");
         }
 
         return found.Select(entry => new AntivirusInfo(
             entry.Key,
             entry.Value.State,
             entry.Value.Enabled,
-            Detail: string.Join("; ", entry.Value.Details)));
+            Detail: entry.Value.Detail()));
     }
 
     private static IEnumerable<string> EnumerateEntriesSafe(string directory)
