@@ -250,6 +250,11 @@ fi
 
 if [ -f "$TRAY_PLIST_DST" ] && [ -d "$TRAY_APP" ]; then
   if [ -n "$console_uid" ]; then
+    # Interactive installs: let the menu-bar app ask for the FileVault key again.
+    if [ -z "${COMMAND_LINE_INSTALL:-}" ]; then
+      launchctl asuser "$console_uid" sudo -u "$console_user" \
+        /usr/bin/defaults delete com.assetbee.drone.tray FileVaultKeyPromptShown 2>/dev/null || true
+    fi
     launchctl bootout "gui/${console_uid}/com.assetbee.drone.tray" 2>/dev/null || true
     launchctl bootstrap "gui/${console_uid}" "$TRAY_PLIST_DST" 2>/dev/null || true
     launchctl kickstart -k "gui/${console_uid}/com.assetbee.drone.tray" 2>/dev/null || true

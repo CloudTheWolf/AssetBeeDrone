@@ -16,6 +16,9 @@ private let trayBundleIdentifier = "com.assetbee.drone.tray"
 private let daemonLabel = "com.assetbee.drone"
 private let daemonPlistPath = "/Library/LaunchDaemons/com.assetbee.drone.plist"
 private let daemonPlistSourcePath = "/Library/AssetBee/Drone/com.assetbee.drone.plist"
+private let fileVaultAutoPromptedDefaultsKey = "FileVaultKeyPromptShown"
+private let backUpFileVaultTitle = "Back Up FileVault Recovery Key…"
+private let resetFileVaultTitle = "Reset FileVault Recovery Key…"
 
 private struct TrayStatus: Decodable {
     var lastSuccessUtc: String?
@@ -49,13 +52,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastServiceVersion: String?
     private var pendingFileVault: PendingFileVaultRequest?
     private var startingService = false
+    private var fileVaultKeyStored = false
+    private var fileVaultAutoPromptScheduled = false
 
     private let lastSyncItem = NSMenuItem(title: "Last sync: …", action: nil, keyEquivalent: "")
     private let startServiceItem = NSMenuItem(title: "Start Service…", action: #selector(startService), keyEquivalent: "")
     private let syncNowItem = NSMenuItem(title: "Sync Now", action: #selector(syncNow), keyEquivalent: "")
     private let checkUpdatesItem = NSMenuItem(title: "Check for Updates", action: #selector(checkUpdates), keyEquivalent: "")
     private let installUpdateItem = NSMenuItem(title: "Install Update", action: #selector(installUpdate), keyEquivalent: "")
-    private let fileVaultItem = NSMenuItem(title: "Back Up FileVault Recovery Key…", action: #selector(backUpFileVaultKey), keyEquivalent: "")
+    private let fileVaultItem = NSMenuItem(title: backUpFileVaultTitle, action: #selector(backUpFileVaultKey), keyEquivalent: "")
     private let aboutItem = NSMenuItem(title: "About", action: #selector(showAbout), keyEquivalent: "")
     private let quitItem = NSMenuItem(title: "Quit", action: #selector(quitTray), keyEquivalent: "q")
 
@@ -178,14 +183,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func backUpFileVaultKey() {
+        promptForFileVaultKey(automatic: false)
+    }
+
+    private func promptForFileVaultKey(automatic: Bool) {
         guard pendingFileVault == nil else { return }
 
         let alert = makeAlert()
-        alert.messageText = "Back Up FileVault Recovery Key"
-        alert.informativeText =
-            "macOS does not allow the current recovery key to be read, so AssetBee Drone will " +
-            "create a new one and send it to AssetBee. The old recovery key will stop working.\n\n" +
-            "Enter the name and password of a user who can unlock this Mac."
+        if fileVaultKeyStored {
+            alert.messageText = "Reset FileVault Recovery Key"
+            alert.informativeText =
+                "AssetBee Drone will create a new FileVault recovery key and send it to AssetBee. " +
+                "The current recovery key, including the one already saved in AssetBee, will stop working.\n\n" +
+                "Enter the name and password of a user who can unlock this Mac."
+        } else {
+            alert.messageText = "Back Up FileVault Recovery Key"
+            alert.informativeText =
+                (automatic ? "FileVault is turned on, but AssetBee does not have this Mac's recovery key yet.\n\n" : "") +
+                "macOS does not allow the current recovery key to be read, so AssetBee Drone will " +
+                "create a new one and send it to AssetBee. The old recovery key will stop working.\n\n" +
+                "Enter the name and password of a user who can unlock this Mac." +
+                (automatic ? "\n\nYou can do this later from the AssetBee Drone menu-bar icon." : "")
+        }
 
         let userField = NSTextField(frame: NSRect(x: 0, y: 30, width: 280, height: 24))
         userField.placeholderString = "User name"
@@ -197,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fields.addSubview(passwordField)
         alert.accessoryView = fields
         alert.addButton(withTitle: "Create Key")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: automatic ? "Not Now" : "Cancel")
         alert.window.initialFirstResponder = passwordField
 
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -261,8 +280,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let message else { return }
         try? FileManager.default.removeItem(at: pending.credentialsURL)
         pendingFileVault = nil
-        fileVaultItem.title = "Back Up FileVault Recovery Key…"
+        fileVaultItem.title = fileVaultKeyStored ? resetFileVaultTitle : backUpFileVaultTitle
         showFileVaultResult(message)
+    }
+
+    /// Ask once, as soon as the service reports FileVault is on without a stored key,
+    /// instead of waiting for the user to find the menu item. Declining leaves the
+    /// menu item as the way back.
+    private func promptForFileVaultKeyOnFirstRun(_ status: TrayStatus?) {
+        guard !fileVaultAutoPromptScheduled,
+              pendingFileVault == nil,
+              status?.fileVaultEnabled == true,
+              status?.fileVaultKeyStored == false,
+              status?.fileVaultBusy != true,
+              !UserDefaults.standard.bool(forKey: fileVaultAutoPromptedDefaultsKey) else {
+            return
+        }
+        fileVaultAutoPromptScheduled = true
+        UserDefaults.standard.set(true, forKey: fileVaultAutoPromptedDefaultsKey)
+        DispatchQueue.main.async { [weak self] in
+            self?.promptForFileVaultKey(automatic: true)
+        }
     }
 
     private func showFileVaultResult(_ message: String) {
@@ -312,9 +350,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncNowItem.isEnabled = !(status?.busy == true || status?.running == true)
         checkUpdatesItem.isEnabled = true
 
-        let needsFileVaultKey = status?.fileVaultEnabled == true && status?.fileVaultKeyStored != true
-        fileVaultItem.isHidden = !needsFileVaultKey && pendingFileVault == nil
+        // Stays in the menu once a key is stored so the user can rotate it again.
+        fileVaultKeyStored = status?.fileVaultKeyStored == true
+        fileVaultItem.isHidden = status?.fileVaultEnabled != true && pendingFileVault == nil
         fileVaultItem.isEnabled = pendingFileVault == nil && status?.fileVaultBusy != true
+        if pendingFileVault == nil {
+            fileVaultItem.title = fileVaultKeyStored ? resetFileVaultTitle : backUpFileVaultTitle
+        }
+        promptForFileVaultKeyOnFirstRun(status)
 
         if let last = status?.lastSuccessUtc, let date = parseIso8601(last) {
             let formatter = RelativeDateTimeFormatter()
