@@ -219,6 +219,21 @@ public sealed class AutoUpdateTests
     }
 
     [Fact]
+    public void BuildMacUpdateJobPlist_runs_installer_as_separate_one_shot_job()
+    {
+        string plist = UpdateApplier.BuildMacUpdateJobPlist("/var/tmp/assetbee-drone/updates/1.2.3/a&b.pkg");
+
+        System.Xml.Linq.XDocument document = System.Xml.Linq.XDocument.Parse(plist);
+        string[] values = document.Descendants("string").Select(e => e.Value).ToArray();
+        Assert.Equal(UpdateApplier.MacUpdateJobLabel, values[0]);
+        Assert.Equal("/bin/sh", values[1]);
+        Assert.Contains("/usr/sbin/installer -pkg \"$1\" -target /", values[3]);
+        Assert.Contains("kickstart system/com.assetbee.drone", values[3]);
+        Assert.Equal("/var/tmp/assetbee-drone/updates/1.2.3/a&b.pkg", values[5]);
+        Assert.Contains("<key>LaunchOnlyOnce</key>", plist);
+    }
+
+    [Fact]
     public void BuildSystemdRunInstallArguments_escapes_service_cgroup()
     {
         string[] args = UpdateApplier.BuildSystemdRunInstallArguments(

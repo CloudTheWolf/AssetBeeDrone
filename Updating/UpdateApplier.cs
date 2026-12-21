@@ -184,12 +184,9 @@ public sealed class UpdateApplier(
 
         if (extension.Equals(".pkg", StringComparison.OrdinalIgnoreCase))
         {
-            ProcessResult result = await processRunner.RunAsync(
-                "installer",
-                ["-pkg", packagePath, "-target", "/"],
-                TimeSpan.FromMinutes(15),
-                cancellationToken);
-            EnsureSucceeded("installer", result);
+            // Must run outside this LaunchDaemon: postinstall boots out com.assetbee.drone,
+            // and launchd kills the job's process group, including a child installer.
+            await StartMacPackageInstallAsync(packagePath, cancellationToken);
             return;
         }
 
@@ -208,6 +205,70 @@ public sealed class UpdateApplier(
 
         throw new PlatformNotSupportedException(
             $"Unsupported update package type: {extension}");
+    }
+
+    private async Task StartMacPackageInstallAsync(string packagePath, CancellationToken cancellationToken)
+    {
+        string plistPath = Path.Combine(
+            Path.GetDirectoryName(packagePath) ?? "/var/tmp",
+            MacUpdateJobLabel + ".plist");
+        await File.WriteAllTextAsync(plistPath, BuildMacUpdateJobPlist(packagePath), cancellationToken);
+
+        // A job left loaded by an earlier update would make bootstrap fail.
+        await processRunner.RunAsync(
+            "launchctl",
+            ["bootout", $"system/{MacUpdateJobLabel}"],
+            TimeSpan.FromSeconds(30),
+            cancellationToken);
+
+        ProcessResult result = await processRunner.RunAsync(
+            "launchctl",
+            ["bootstrap", "system", plistPath],
+            TimeSpan.FromSeconds(30),
+            cancellationToken);
+        EnsureSucceeded("launchctl bootstrap", result);
+    }
+
+    internal const string MacUpdateJobLabel = "com.assetbee.drone.update";
+
+    /// <summary>
+    /// One-shot launchd job that installs the .pkg independently of the service. If the
+    /// install fails, the service (which exits cleanly after scheduling this) is restarted.
+    /// </summary>
+    internal static string BuildMacUpdateJobPlist(string packagePath)
+    {
+        const string script =
+            "/usr/sbin/installer -pkg \"$1\" -target / || /bin/launchctl kickstart system/com.assetbee.drone; " +
+            "/bin/launchctl bootout system/" + MacUpdateJobLabel;
+
+        static string Xml(string value) => System.Security.SecurityElement.Escape(value);
+
+        return $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+              <key>Label</key>
+              <string>{MacUpdateJobLabel}</string>
+              <key>ProgramArguments</key>
+              <array>
+                <string>/bin/sh</string>
+                <string>-c</string>
+                <string>{Xml(script)}</string>
+                <string>sh</string>
+                <string>{Xml(packagePath)}</string>
+              </array>
+              <key>RunAtLoad</key>
+              <true/>
+              <key>LaunchOnlyOnce</key>
+              <true/>
+              <key>StandardOutPath</key>
+              <string>/var/log/assetbee-drone-update.log</string>
+              <key>StandardErrorPath</key>
+              <string>/var/log/assetbee-drone-update.log</string>
+            </dict>
+            </plist>
+            """;
     }
 
     private void StartLinuxPackageInstall(string packageManager, IReadOnlyList<string> arguments)

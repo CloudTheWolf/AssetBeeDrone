@@ -181,7 +181,9 @@ codesign_nested_apps
 # Optional baked inventory settings (lab Jenkins / silent-friendly packages).
 # Do not ship a secrets-bearing publish-output appsettings otherwise.
 rm -f "$stage/Library/AssetBee/Drone/appsettings.json"
+baked_settings=false
 if [ -n "$endpoint" ] && [ -n "$bearer_token" ]; then
+  baked_settings=true
   case "$endpoint" in
     https://*) ;;
     *)
@@ -212,6 +214,8 @@ if [ -n "$endpoint" ] && [ -n "$bearer_token" ]; then
 EOF
   chmod 0600 "$stage/Library/AssetBee/Drone/appsettings.json"
   echo "Baked inventory endpoint into package (complete settings skip GUI prompts, like Windows MSI)."
+else
+  echo "No DRONE_ENDPOINT/DRONE_BEARERTOKEN (or --endpoint/--bearer-token): package will prompt for the inventory connection."
 fi
 
 install -m 0755 "$script_dir/scripts/preinstall" "$scripts/preinstall"
@@ -312,5 +316,16 @@ productbuild \
   --resources "$resources" \
   --package-path "$work" \
   "$output"
+
+# Fail the build rather than ship a package that silently prompts or has no connection.
+if [ "$baked_settings" = "true" ]; then
+  verify="$work/verify"
+  pkgutil --expand "$output" "$verify"
+  if ! lsbom -s "$verify/AssetBee.Drone-component.pkg/Bom" | grep -qx './Library/AssetBee/Drone/appsettings.json'; then
+    echo "Baked appsettings.json is missing from $output" >&2
+    exit 1
+  fi
+  echo "Verified baked appsettings.json is in the package payload."
+fi
 
 echo "Created $output"
