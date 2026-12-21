@@ -382,6 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         checkPendingFileVault(status)
 
         startServiceItem.isHidden = alive
+        statusItem.button?.appearsDisabled = !alive
         if !alive {
             lastSyncItem.title = "Last sync: service not running"
             syncNowItem.isEnabled = false
@@ -465,15 +466,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FileManager.default.createFile(atPath: path, contents: Data(), attributes: nil)
     }
 
+    // logo.png as a template image: the logo's dark linework becomes ink and its light
+    // fills drop out, so macOS tints it for light/dark menu bars and the highlighted state.
     private func loadTrayIcon() -> NSImage? {
         guard let url = Bundle.main.url(forResource: "logo", withExtension: "png"),
-              let image = NSImage(contentsOf: url) else {
+              let logo = NSImage(contentsOf: url),
+              let source = logo.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return nil
         }
-        let size = NSSize(width: 18, height: 18)
-        image.size = size
-        // Keep brand colors in the menu bar (not a monochrome template).
-        image.isTemplate = false
+
+        let width = source.width
+        let height = source.height
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else {
+            return nil
+        }
+        context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        let pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        for i in stride(from: 0, to: width * height * 4, by: 4) {
+            let alpha = Double(pixels[i + 3]) / 255
+            guard alpha > 0 else { continue }
+            let luminance = (0.299 * Double(pixels[i]) + 0.587 * Double(pixels[i + 1]) +
+                             0.114 * Double(pixels[i + 2])) / 255 / alpha
+            let ink = min(1, max(0, (0.7 - luminance) / 0.2)) * alpha
+            pixels[i] = 0
+            pixels[i + 1] = 0
+            pixels[i + 2] = 0
+            pixels[i + 3] = UInt8((ink * 255).rounded())
+        }
+
+        guard let output = context.makeImage() else {
+            return nil
+        }
+        let image = NSImage(cgImage: output, size: NSSize(width: 18, height: 18))
+        image.isTemplate = true
+        image.accessibilityDescription = "AssetBee Drone"
         return image
     }
 }

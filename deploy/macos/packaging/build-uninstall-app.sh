@@ -9,11 +9,13 @@ output_app="${1:?Usage: build-uninstall-app.sh OUTPUT.app}"
 rm -rf "$output_app"
 mkdir -p "$output_app/Contents/MacOS" "$output_app/Contents/Resources"
 
-logo_src="$repo_root/logo.png"
-if [ -f "$logo_src" ]; then
-  sh "$script_dir/../make-icns.sh" "$logo_src" "$output_app/Contents/Resources/AppIcon.icns"
+# Bee with a red trash badge so it is not mistaken for the main app.
+icon_src="$script_dir/uninstall-icon.png"
+[ -f "$icon_src" ] || icon_src="$repo_root/logo.png"
+if [ -f "$icon_src" ]; then
+  sh "$script_dir/../make-icns.sh" "$icon_src" "$output_app/Contents/Resources/AppIcon.icns"
 else
-  echo "Warning: $logo_src not found; uninstaller will use the default icon." >&2
+  echo "Warning: no uninstaller icon found; uninstaller will use the default icon." >&2
 fi
 
 cat >"$output_app/Contents/Info.plist" <<'EOF'
