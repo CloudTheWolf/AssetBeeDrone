@@ -10,7 +10,13 @@ using AssetBeeDrone.Updating;
 using Microsoft.Extensions.Options;
 
 string[] hostArgs = ApplyDebugFlag(args);
-HostApplicationBuilder builder = Host.CreateApplicationBuilder(hostArgs);
+// appsettings.json lives next to the binary on every platform; the default content root
+// is the working directory, which is not the install dir when run outside launchd/systemd.
+HostApplicationBuilder builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+{
+    Args = hostArgs,
+    ContentRootPath = AppContext.BaseDirectory
+});
 
 builder.Services
     .AddOptions<DroneOptions>()
@@ -171,7 +177,33 @@ else if (OperatingSystem.IsLinux())
     builder.Services.AddSystemd();
 }
 
-await builder.Build().RunAsync();
+IHost host = builder.Build();
+LogSettingsSource(host, builder);
+await host.RunAsync();
+
+static void LogSettingsSource(IHost host, HostApplicationBuilder builder)
+{
+    ILogger logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("AssetBeeDrone");
+    string settingsPath = Path.Combine(builder.Environment.ContentRootPath, "appsettings.json");
+    string? endpoint = builder.Configuration[$"{DroneOptions.SectionName}:Endpoint"];
+    if (!File.Exists(settingsPath))
+    {
+        logger.LogWarning(
+            "No settings file at {SettingsPath}; inventory endpoint falls back to the built-in default",
+            settingsPath);
+    }
+    else if (string.IsNullOrWhiteSpace(endpoint))
+    {
+        logger.LogWarning(
+            "{SettingsPath} has no {Section}:Endpoint; using the built-in default",
+            settingsPath,
+            DroneOptions.SectionName);
+    }
+    else
+    {
+        logger.LogInformation("Inventory endpoint {Endpoint} (from {SettingsPath})", endpoint, settingsPath);
+    }
+}
 
 static string[] ApplyDebugFlag(string[] args)
 {
