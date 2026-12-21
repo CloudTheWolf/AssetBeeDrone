@@ -12,7 +12,8 @@ public sealed record FileVaultSnapshot(
     bool? Enabled,
     bool KeyStored,
     string? LastResult,
-    DateTimeOffset? LastResultUtc);
+    DateTimeOffset? LastResultUtc,
+    bool? LastResultSucceeded = null);
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -85,6 +86,7 @@ public sealed partial class MacOsFileVaultService(
     private DateTimeOffset? _statusCheckedUtc;
     private string? _lastResult;
     private DateTimeOffset? _lastResultUtc;
+    private bool? _lastResultSucceeded;
 
     public bool Busy => _rotationGate.CurrentCount == 0;
 
@@ -96,7 +98,8 @@ public sealed partial class MacOsFileVaultService(
                 _enabled,
                 FileVaultRecoveryKeyStore.TryRead(recoveryKeyPath) is not null,
                 _lastResult,
-                _lastResultUtc);
+                _lastResultUtc,
+                _lastResultSucceeded);
         }
     }
 
@@ -202,7 +205,10 @@ public sealed partial class MacOsFileVaultService(
             FileVaultRecoveryKeyStore.Write(
                 new FileVaultRecoveryKeyRecord(recoveryKey, timeProvider.GetUtcNow()),
                 recoveryKeyPath);
-            SetResult("FileVault recovery key saved.");
+            SetResult(
+                "FileVault recovery key saved. The recovery key shown in System Settings and the " +
+                "Passwords app is now out of date and will no longer unlock this Mac.",
+                succeeded: true);
             logger.LogInformation("FileVault personal recovery key rotated and stored");
             return true;
         }
@@ -275,12 +281,13 @@ public sealed partial class MacOsFileVaultService(
             : null;
     }
 
-    private void SetResult(string message)
+    private void SetResult(string message, bool succeeded = false)
     {
         lock (_lock)
         {
             _lastResult = message;
             _lastResultUtc = timeProvider.GetUtcNow();
+            _lastResultSucceeded = succeeded;
         }
     }
 

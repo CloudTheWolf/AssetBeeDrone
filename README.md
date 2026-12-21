@@ -335,6 +335,12 @@ login; open it from Applications to bring it back after choosing Quit. When the 
 stopped, **Start Service…** (in the menu and the About window) restarts it after an
 administrator password prompt.
 
+When FileVault is on, the menu-bar app asks once after install to back up the recovery key
+(and keeps **Back Up / Reset FileVault Recovery Key…** in the menu). macOS cannot reveal the
+current key, so Drone creates a new one with `fdesetup changerecovery` and reports it. The copy
+macOS shows in System Settings and the Passwords app is not updated and stops working; the key in
+AssetBee is the valid one. **Help…** in the menu explains this and links to Apple Support.
+
 Uninstall (GUI): open **Uninstall AssetBee Drone** in `/Applications` after a
 `.pkg` install. Command line:
 

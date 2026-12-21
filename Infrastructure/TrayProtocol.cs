@@ -26,7 +26,8 @@ public sealed record TrayStatusResponse(
     bool? FileVaultKeyStored = null,
     bool FileVaultBusy = false,
     string? FileVaultResult = null,
-    DateTimeOffset? FileVaultResultUtc = null);
+    DateTimeOffset? FileVaultResultUtc = null,
+    bool? FileVaultResultSucceeded = null);
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

@@ -19,6 +19,9 @@ private let daemonPlistSourcePath = "/Library/AssetBee/Drone/com.assetbee.drone.
 private let fileVaultAutoPromptedDefaultsKey = "FileVaultKeyPromptShown"
 private let backUpFileVaultTitle = "Back Up FileVault Recovery Key…"
 private let resetFileVaultTitle = "Reset FileVault Recovery Key…"
+private let staleSettingsKeyNotice =
+    "Afterwards, the recovery key shown in System Settings and the Passwords app will be out of date. " +
+    "The valid key will be the one saved in AssetBee."
 
 private struct TrayStatus: Decodable {
     var lastSuccessUtc: String?
@@ -38,6 +41,7 @@ private struct TrayStatus: Decodable {
     var fileVaultBusy: Bool?
     var fileVaultResult: String?
     var fileVaultResultUtc: String?
+    var fileVaultResultSucceeded: Bool?
 }
 
 private struct PendingFileVaultRequest {
@@ -54,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var startingService = false
     private var fileVaultKeyStored = false
     private var fileVaultAutoPromptScheduled = false
+    private lazy var helpWindow = HelpWindowController()
 
     private let lastSyncItem = NSMenuItem(title: "Last sync: …", action: nil, keyEquivalent: "")
     private let startServiceItem = NSMenuItem(title: "Start Service…", action: #selector(startService), keyEquivalent: "")
@@ -61,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let checkUpdatesItem = NSMenuItem(title: "Check for Updates", action: #selector(checkUpdates), keyEquivalent: "")
     private let installUpdateItem = NSMenuItem(title: "Install Update", action: #selector(installUpdate), keyEquivalent: "")
     private let fileVaultItem = NSMenuItem(title: backUpFileVaultTitle, action: #selector(backUpFileVaultKey), keyEquivalent: "")
+    private let helpItem = NSMenuItem(title: "Help…", action: #selector(showHelp), keyEquivalent: "")
     private let aboutItem = NSMenuItem(title: "About", action: #selector(showAbout), keyEquivalent: "")
     private let quitItem = NSMenuItem(title: "Quit", action: #selector(quitTray), keyEquivalent: "q")
 
@@ -79,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(installUpdateItem)
         menu.addItem(fileVaultItem)
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(helpItem)
         menu.addItem(aboutItem)
         menu.addItem(quitItem)
 
@@ -186,6 +193,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         promptForFileVaultKey(automatic: false)
     }
 
+    @objc private func showHelp() {
+        helpWindow.present()
+    }
+
     private func promptForFileVaultKey(automatic: Bool) {
         guard pendingFileVault == nil else { return }
 
@@ -195,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText =
                 "AssetBee Drone will create a new FileVault recovery key and send it to AssetBee. " +
                 "The current recovery key, including the one already saved in AssetBee, will stop working.\n\n" +
+                staleSettingsKeyNotice + "\n\n" +
                 "Enter the name and password of a user who can unlock this Mac."
         } else {
             alert.messageText = "Back Up FileVault Recovery Key"
@@ -202,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 (automatic ? "FileVault is turned on, but AssetBee does not have this Mac's recovery key yet.\n\n" : "") +
                 "macOS does not allow the current recovery key to be read, so AssetBee Drone will " +
                 "create a new one and send it to AssetBee. The old recovery key will stop working.\n\n" +
+                staleSettingsKeyNotice + "\n\n" +
                 "Enter the name and password of a user who can unlock this Mac." +
                 (automatic ? "\n\nYou can do this later from the AssetBee Drone menu-bar icon." : "")
         }
@@ -217,9 +230,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.accessoryView = fields
         alert.addButton(withTitle: "Create Key")
         alert.addButton(withTitle: automatic ? "Not Now" : "Cancel")
+        alert.addButton(withTitle: "Help…")
         alert.window.initialFirstResponder = passwordField
 
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let response = alert.runModal()
+        if response == .alertThirdButtonReturn {
+            showHelp()
+            return
+        }
+        guard response == .alertFirstButtonReturn else { return }
 
         let user = userField.stringValue.trimmingCharacters(in: .whitespaces)
         let password = passwordField.stringValue
@@ -268,11 +287,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let pending = pendingFileVault else { return }
 
         var message: String?
+        var succeeded = false
         if let result = status?.fileVaultResult,
            let resultUtc = status?.fileVaultResultUtc,
            let date = parseIso8601(resultUtc),
            date >= pending.submittedAt.addingTimeInterval(-1) {
             message = result
+            succeeded = status?.fileVaultResultSucceeded == true
         } else if Date().timeIntervalSince(pending.submittedAt) > fileVaultRequestTimeout {
             message = "The AssetBee Drone service did not respond. Make sure it is running and try again."
         }
@@ -281,7 +302,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try? FileManager.default.removeItem(at: pending.credentialsURL)
         pendingFileVault = nil
         fileVaultItem.title = fileVaultKeyStored ? resetFileVaultTitle : backUpFileVaultTitle
-        showFileVaultResult(message)
+        if succeeded {
+            showFileVaultSaved()
+        } else {
+            showFileVaultResult(message)
+        }
+    }
+
+    private func showFileVaultSaved() {
+        let alert = makeAlert()
+        alert.messageText = "FileVault Recovery Key Saved"
+        alert.informativeText =
+            "A new FileVault recovery key was created and saved to AssetBee.\n\n" +
+            "The recovery key shown in System Settings > Privacy & Security > FileVault and in the " +
+            "Passwords app is now out of date and will not unlock this Mac. macOS does not update " +
+            "that copy when the key changes.\n\n" +
+            "If you ever need the recovery key, ask your AssetBee administrator."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Learn More…")
+        if alert.runModal() == .alertSecondButtonReturn {
+            showHelp()
+        }
     }
 
     /// Ask once, as soon as the service reports FileVault is on without a stored key,
@@ -307,7 +348,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = makeAlert()
         alert.messageText = "FileVault Recovery Key"
         alert.informativeText = message
-        alert.runModal()
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Help…")
+        if alert.runModal() == .alertSecondButtonReturn {
+            showHelp()
+        }
     }
 
     private func makeAlert() -> NSAlert {

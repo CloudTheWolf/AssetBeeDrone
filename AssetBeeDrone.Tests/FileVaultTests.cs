@@ -59,7 +59,8 @@ public sealed class FileVaultTests : IDisposable
         Assert.False(File.Exists(requestPath));
         Assert.Contains("/bin/sh", commands);
         Assert.True(service.GetSnapshot().KeyStored);
-        Assert.Equal("FileVault recovery key saved.", service.GetSnapshot().LastResult);
+        Assert.StartsWith("FileVault recovery key saved.", service.GetSnapshot().LastResult);
+        Assert.True(service.GetSnapshot().LastResultSucceeded);
     }
 
     [Fact]
@@ -81,6 +82,7 @@ public sealed class FileVaultTests : IDisposable
         Assert.Null(FileVaultRecoveryKeyStore.TryRead(keyPath));
         Assert.False(File.Exists(credentialsPath));
         Assert.Equal("Credentials file owner does not match the request.", service.GetSnapshot().LastResult);
+        Assert.False(service.GetSnapshot().LastResultSucceeded);
     }
 
     [Fact]

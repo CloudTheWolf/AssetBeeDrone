@@ -63,7 +63,8 @@ for arch in arm64 x86_64; do
     -framework AppKit \
     -framework Foundation \
     -o "$build_dir/AssetBee.Drone.Tray-$arch" \
-    "$script_dir/main.swift"
+    "$script_dir/main.swift" \
+    "$script_dir/help.swift"
 done
 lipo -create \
   "$build_dir/AssetBee.Drone.Tray-arm64" \

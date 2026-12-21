@@ -458,7 +458,8 @@ public sealed class TrayFileIpcServer(
             FileVaultKeyStored: fileVault?.KeyStored,
             FileVaultBusy: fileVaultService?.Busy == true,
             FileVaultResult: fileVault?.LastResult,
-            FileVaultResultUtc: fileVault?.LastResultUtc);
+            FileVaultResultUtc: fileVault?.LastResultUtc,
+            FileVaultResultSucceeded: fileVault?.LastResultSucceeded);
 
         string json = JsonSerializer.Serialize(response, TrayJsonContext.Default.TrayStatusResponse);
         string path = TrayIpcPaths.StatusPath;
